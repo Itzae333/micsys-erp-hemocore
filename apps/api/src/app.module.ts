@@ -12,6 +12,7 @@ import { SessionsModule } from './sessions/sessions.module';
 import { PdfModule } from './pdf/pdf.module';
 import { MedicationsModule } from './medications/medications.module';
 import { StudiesModule } from './studies/studies.module';
+import { InventoryModule } from './inventory/inventory.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
@@ -31,6 +32,7 @@ import { TenantInterceptor } from './common/interceptors/tenant.interceptor';
     PdfModule,
     MedicationsModule,
     StudiesModule,
+    InventoryModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

@@ -355,7 +355,7 @@ export class MedicationsService {
     ];
 
     for (const med of defaults) {
-      await this.create(clinicId, { ...med, stockMax: med.stockMin * 5 }, userId);
+      await this.create(clinicId, { ...med, stockMax: (med.stockMin ?? 0) * 5 }, userId);
     }
   }
 }

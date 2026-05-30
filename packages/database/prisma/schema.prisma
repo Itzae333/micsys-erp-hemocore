@@ -33,6 +33,10 @@ model Clinic {
   dialysisStations  DialysisStation[]
   medications       Medication[]
   studies           Study[]
+  warehouses        Warehouse[]
+  supplies          Supply[]
+  sessionKits       SessionKit[]
+  physicalCounts    PhysicalCount[]
 
   @@map("clinics")
 }
@@ -284,7 +288,8 @@ model Session {
   attendingDoctorId String? @map("attending_doctor_id")
   attendingNurseId  String? @map("attending_nurse_id")
 
-  cancelReason String? @map("cancel_reason")
+  cancelReason String?  @map("cancel_reason")
+  suppliesCost Decimal  @db.Decimal(10, 2) @default(0) @map("supplies_cost")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -453,6 +458,204 @@ model StudyOrder {
   @@index([clinicId, patientId, status])
   @@index([clinicId, scheduledDate])
   @@map("study_orders")
+}
+
+// ─────────────────────────────────────────────
+// FASE 4 — INVENTARIO E INSUMOS
+// ─────────────────────────────────────────────
+
+model Warehouse {
+  id        String  @id @default(cuid())
+  clinicId  String  @map("clinic_id")
+  code      String
+  name      String
+  location  String?
+  active    Boolean @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  clinic    Clinic              @relation(fields: [clinicId], references: [id])
+  stocks    SupplyStock[]
+  movements InventoryMovement[]
+  counts    PhysicalCount[]
+
+  @@unique([clinicId, code])
+  @@map("warehouses")
+}
+
+model Supply {
+  id             String  @id @default(cuid())
+  clinicId       String  @map("clinic_id")
+  code           String
+  name           String
+  description    String?
+  type           String  // hemodialysis | curation | maintenance | office
+  category       String
+  unit           String  // pieza, caja, litro, kg
+  presentation   String?
+  brand          String?
+  model          String?  @map("model_name")
+  stockMin       Int     @default(0) @map("stock_min")
+  stockMax       Int     @default(0) @map("stock_max")
+  reorderPoint   Int     @default(0) @map("reorder_point")
+  averageCost    Decimal @db.Decimal(12, 4) @default(0) @map("average_cost")
+  critical       Boolean @default(false)
+  hasExpiration  Boolean @default(true) @map("has_expiration")
+  active         Boolean @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  clinic      Clinic              @relation(fields: [clinicId], references: [id])
+  batches     SupplyBatch[]
+  stocks      SupplyStock[]
+  movements   InventoryMovement[]
+  kitItems    SessionKitItem[]
+  equivalents SupplyEquivalence[] @relation("Supply")
+  equivalentOf SupplyEquivalence[] @relation("Equivalent")
+
+  @@unique([clinicId, code])
+  @@index([clinicId, type, active])
+  @@map("supplies")
+}
+
+model SupplyEquivalence {
+  id             String  @id @default(cuid())
+  supplyId       String  @map("supply_id")
+  equivalentId   String  @map("equivalent_id")
+  conversionRate Decimal @db.Decimal(10, 4) @default(1) @map("conversion_rate")
+
+  supply     Supply @relation("Supply", fields: [supplyId], references: [id])
+  equivalent Supply @relation("Equivalent", fields: [equivalentId], references: [id])
+
+  @@unique([supplyId, equivalentId])
+  @@map("supply_equivalences")
+}
+
+model SupplyBatch {
+  id              String    @id @default(cuid())
+  clinicId        String    @map("clinic_id")
+  supplyId        String    @map("supply_id")
+  batchNumber     String    @map("batch_number")
+  manufactureDate DateTime? @map("manufacture_date")
+  expirationDate  DateTime? @map("expiration_date")
+  initialQuantity Int       @map("initial_quantity")
+  currentQuantity Int       @map("current_quantity")
+  unitCost        Decimal   @db.Decimal(12, 4) @map("unit_cost")
+  receivedAt      DateTime  @map("received_at")
+  active          Boolean   @default(true)
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  supply    Supply              @relation(fields: [supplyId], references: [id])
+  movements InventoryMovement[]
+
+  @@index([clinicId, supplyId, expirationDate])
+  @@map("supply_batches")
+}
+
+model SupplyStock {
+  id          String @id @default(cuid())
+  clinicId    String @map("clinic_id")
+  supplyId    String @map("supply_id")
+  warehouseId String @map("warehouse_id")
+  quantity    Int    @default(0)
+
+  supply    Supply    @relation(fields: [supplyId], references: [id])
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
+
+  @@unique([supplyId, warehouseId])
+  @@index([clinicId, supplyId])
+  @@map("supply_stocks")
+}
+
+model InventoryMovement {
+  id            String   @id @default(cuid())
+  clinicId      String   @map("clinic_id")
+  supplyId      String   @map("supply_id")
+  batchId       String?  @map("batch_id")
+  warehouseId   String   @map("warehouse_id")
+  // IN | OUT | TRANSFER | ADJUSTMENT
+  type          String
+  // PURCHASE | SESSION_CONSUMPTION | EXPIRATION | MERMA | PHYSICAL_COUNT | TRANSFER_IN | TRANSFER_OUT | ADJUSTMENT
+  reason        String
+  quantity      Int      // positivo (entrada) o negativo (salida)
+  unitCost      Decimal? @db.Decimal(12, 4) @map("unit_cost")
+  totalCost     Decimal? @db.Decimal(12, 2) @map("total_cost")
+  referenceType String?  @map("reference_type") // session | purchase_order | physical_count
+  referenceId   String?  @map("reference_id")
+  notes         String?
+  userId        String   @map("user_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  supply    Supply       @relation(fields: [supplyId], references: [id])
+  batch     SupplyBatch? @relation(fields: [batchId], references: [id])
+  warehouse Warehouse    @relation(fields: [warehouseId], references: [id])
+
+  @@index([clinicId, supplyId, createdAt])
+  @@index([clinicId, referenceType, referenceId])
+  @@map("inventory_movements")
+}
+
+model SessionKit {
+  id          String  @id @default(cuid())
+  clinicId    String  @map("clinic_id")
+  name        String
+  description String?
+  isDefault   Boolean @default(false) @map("is_default")
+  active      Boolean @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  clinic Clinic           @relation(fields: [clinicId], references: [id])
+  items  SessionKitItem[]
+
+  @@index([clinicId, isDefault])
+  @@map("session_kits")
+}
+
+model SessionKitItem {
+  id       String @id @default(cuid())
+  kitId    String @map("kit_id")
+  supplyId String @map("supply_id")
+  quantity Int
+
+  kit    SessionKit @relation(fields: [kitId], references: [id])
+  supply Supply     @relation(fields: [supplyId], references: [id])
+
+  @@unique([kitId, supplyId])
+  @@map("session_kit_items")
+}
+
+model PhysicalCount {
+  id          String    @id @default(cuid())
+  clinicId    String    @map("clinic_id")
+  warehouseId String    @map("warehouse_id")
+  status      String    @default("draft") // draft | in_progress | completed
+  startedAt   DateTime  @default(now()) @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  notes       String?
+  userId      String    @map("user_id")
+
+  clinic    Clinic              @relation(fields: [clinicId], references: [id])
+  warehouse Warehouse           @relation(fields: [warehouseId], references: [id])
+  items     PhysicalCountItem[]
+
+  @@index([clinicId, status])
+  @@map("physical_counts")
+}
+
+model PhysicalCountItem {
+  id        String  @id @default(cuid())
+  countId   String  @map("count_id")
+  supplyId  String  @map("supply_id")
+  batchId   String? @map("batch_id")
+  systemQty Int     @map("system_qty")
+  countedQty Int    @map("counted_qty")
+  difference Int
+  unitCost  Decimal @db.Decimal(12, 4) @map("unit_cost")
+  adjusted  Boolean @default(false)
+
+  count PhysicalCount @relation(fields: [countId], references: [id])
+
+  @@map("physical_count_items")
 }
 
 // ─────────────────────────────────────────────
