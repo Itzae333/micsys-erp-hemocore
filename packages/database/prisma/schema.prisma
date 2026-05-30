@@ -26,9 +26,11 @@ model Clinic {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  users     User[]
-  patients  Patient[]
-  auditLogs AuditLog[]
+  users             User[]
+  patients          Patient[]
+  auditLogs         AuditLog[]
+  clinicalTemplates ClinicalTemplate[]
+  dialysisStations  DialysisStation[]
 
   @@map("clinics")
 }
@@ -177,11 +179,143 @@ model Patient {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  clinic Clinic @relation(fields: [clinicId], references: [id])
+  clinic   Clinic    @relation(fields: [clinicId], references: [id])
+  sessions Session[]
 
   @@index([clinicId, status])
   @@index([clinicId, lastName, firstName])
   @@map("patients")
+}
+
+// ─────────────────────────────────────────────
+// FASE 2 — FLUJO CLÍNICO
+// ─────────────────────────────────────────────
+
+model ClinicalTemplate {
+  id          String   @id @default(cuid())
+  clinicId    String   @map("clinic_id")
+  name        String
+  description String?
+  version     Int      @default(1)
+  isActive    Boolean  @default(true) @map("is_active")
+  isDefault   Boolean  @default(false) @map("is_default")
+  schema      Json     // secciones y campos de la plantilla
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  sessions Session[]
+  clinic   Clinic    @relation(fields: [clinicId], references: [id])
+
+  @@index([clinicId, isActive])
+  @@map("clinical_templates")
+}
+
+model DialysisStation {
+  id           String   @id @default(cuid())
+  clinicId     String   @map("clinic_id")
+  code         String   // "S1", "S2"…
+  name         String   // "Sillón 1"
+  machineModel String?  @map("machine_model")
+  serialNumber String?  @map("serial_number")
+  active       Boolean  @default(true)
+  notes        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  sessions  Session[]
+  schedules SessionSchedule[]
+  clinic    Clinic            @relation(fields: [clinicId], references: [id])
+
+  @@unique([clinicId, code])
+  @@map("dialysis_stations")
+}
+
+model SessionSchedule {
+  id        String  @id @default(cuid())
+  clinicId  String  @map("clinic_id")
+  patientId String  @map("patient_id")
+  stationId String? @map("station_id")
+  dayOfWeek Int     @map("day_of_week") // 0=domingo … 6=sábado
+  shift     String  // 'matutino', 'vespertino', 'nocturno'
+  startTime String  @map("start_time") // "07:00"
+  duration  Int     // minutos
+  active    Boolean @default(true)
+
+  station DialysisStation? @relation(fields: [stationId], references: [id])
+
+  @@index([clinicId, patientId])
+  @@map("session_schedules")
+}
+
+model Session {
+  id              String   @id @default(cuid())
+  clinicId        String   @map("clinic_id")
+  patientId       String   @map("patient_id")
+  stationId       String?  @map("station_id")
+  templateId      String   @map("template_id")
+  templateVersion Int      @map("template_version")
+  folio           String   @unique // SES-{año}-{seq:5}
+
+  scheduledAt DateTime  @map("scheduled_at")
+  checkInAt   DateTime? @map("check_in_at")
+  startedAt   DateTime? @map("started_at")
+  endedAt     DateTime? @map("ended_at")
+
+  // scheduled | checked_in | in_progress | completed | cancelled | no_show
+  status String @default("scheduled")
+
+  // Pesajes
+  weightPreKg  Decimal? @map("weight_pre_kg") @db.Decimal(5, 2)
+  weightPostKg Decimal? @map("weight_post_kg") @db.Decimal(5, 2)
+  ufProgrammedMl Int?   @map("uf_programmed_ml")
+  ufAchievedMl   Int?   @map("uf_achieved_ml")
+
+  // Captura completa de la plantilla
+  data Json? // datos capturados durante la sesión
+
+  // PDFs
+  clinicalPdfUrl String? @map("clinical_pdf_url")
+  nursingPdfUrl  String? @map("nursing_pdf_url")
+  pdfGeneratedAt DateTime? @map("pdf_generated_at")
+
+  attendingDoctorId String? @map("attending_doctor_id")
+  attendingNurseId  String? @map("attending_nurse_id")
+
+  cancelReason String? @map("cancel_reason")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  patient        Patient          @relation(fields: [patientId], references: [id])
+  template       ClinicalTemplate @relation(fields: [templateId], references: [id])
+  station        DialysisStation? @relation(fields: [stationId], references: [id])
+  nursingRecord  NursingRecord?
+
+  @@index([clinicId, patientId, scheduledAt])
+  @@index([clinicId, status, scheduledAt])
+  @@map("sessions")
+}
+
+model NursingRecord {
+  id                String   @id @default(cuid())
+  sessionId         String   @unique @map("session_id")
+  companionName     String   @map("companion_name")
+  companionRelation String   @map("companion_relation")
+  companionPhone    String?  @map("companion_phone")
+  signatureUrl      String   @map("signature_url")   // PNG en storage
+  signatureSvgData  String?  @map("signature_svg_data") @db.Text
+  signatureHash     String   @map("signature_hash")  // SHA-256
+  signedAt          DateTime @map("signed_at")
+  signedIp          String?  @map("signed_ip")
+  signedUserAgent   String?  @map("signed_user_agent")
+  nurseNotes        String?  @map("nurse_notes")
+  pdfUrl            String?  @map("pdf_url")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id])
+
+  @@map("nursing_records")
 }
 
 // ─────────────────────────────────────────────

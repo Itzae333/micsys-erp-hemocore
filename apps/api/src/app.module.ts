@@ -6,6 +6,10 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { PatientsModule } from './patients/patients.module';
 import { AuditModule } from './audit/audit.module';
+import { TemplatesModule } from './templates/templates.module';
+import { StationsModule } from './stations/stations.module';
+import { SessionsModule } from './sessions/sessions.module';
+import { PdfModule } from './pdf/pdf.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
@@ -19,6 +23,10 @@ import { TenantInterceptor } from './common/interceptors/tenant.interceptor';
     UsersModule,
     PatientsModule,
     AuditModule,
+    TemplatesModule,
+    StationsModule,
+    SessionsModule,
+    PdfModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
