@@ -10,6 +10,8 @@ import { TemplatesModule } from './templates/templates.module';
 import { StationsModule } from './stations/stations.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { PdfModule } from './pdf/pdf.module';
+import { MedicationsModule } from './medications/medications.module';
+import { StudiesModule } from './studies/studies.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
@@ -27,6 +29,8 @@ import { TenantInterceptor } from './common/interceptors/tenant.interceptor';
     StationsModule,
     SessionsModule,
     PdfModule,
+    MedicationsModule,
+    StudiesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

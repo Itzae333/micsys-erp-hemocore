@@ -31,6 +31,8 @@ model Clinic {
   auditLogs         AuditLog[]
   clinicalTemplates ClinicalTemplate[]
   dialysisStations  DialysisStation[]
+  medications       Medication[]
+  studies           Study[]
 
   @@map("clinics")
 }
@@ -291,6 +293,8 @@ model Session {
   template       ClinicalTemplate @relation(fields: [templateId], references: [id])
   station        DialysisStation? @relation(fields: [stationId], references: [id])
   nursingRecord  NursingRecord?
+  medicationAdministrations MedicationAdministration[]
+  studyOrders    StudyOrder[]
 
   @@index([clinicId, patientId, scheduledAt])
   @@index([clinicId, status, scheduledAt])
@@ -316,6 +320,139 @@ model NursingRecord {
   session Session @relation(fields: [sessionId], references: [id])
 
   @@map("nursing_records")
+}
+
+// ─────────────────────────────────────────────
+// FASE 3 — MEDICAMENTOS Y ESTUDIOS
+// ─────────────────────────────────────────────
+
+model Medication {
+  id               String  @id @default(cuid())
+  clinicId         String  @map("clinic_id")
+  genericName      String  @map("generic_name")
+  commercialName   String? @map("commercial_name")
+  activeIngredient String  @map("active_ingredient")
+  presentation     String  // "Ampolleta 1mL", "Frasco 10mL"
+  concentration    String  // "4000 UI/0.4mL"
+  unit             String  // mg, mL, UI
+  route            String  // IV, IM, SC, ORAL
+  category         String  // eritropoyetina, hierro_iv, heparina, antibiotico, etc.
+  controlled       Boolean @default(false)
+  stockMin         Int     @default(0) @map("stock_min")
+  stockMax         Int     @default(0) @map("stock_max")
+  unitPrice        Decimal @db.Decimal(10, 2) @map("unit_price")
+  unitCost         Decimal @db.Decimal(10, 2) @map("unit_cost")
+  active           Boolean @default(true)
+  notes            String?
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  clinic          Clinic                    @relation(fields: [clinicId], references: [id])
+  batches         MedicationBatch[]
+  administrations MedicationAdministration[]
+
+  @@index([clinicId, active])
+  @@index([clinicId, genericName])
+  @@map("medications")
+}
+
+model MedicationBatch {
+  id              String    @id @default(cuid())
+  clinicId        String    @map("clinic_id")
+  medicationId    String    @map("medication_id")
+  batchNumber     String    @map("batch_number")
+  manufactureDate DateTime? @map("manufacture_date")
+  expirationDate  DateTime  @map("expiration_date")
+  initialQuantity Int       @map("initial_quantity")
+  currentQuantity Int       @map("current_quantity")
+  unitCost        Decimal   @db.Decimal(10, 2) @map("unit_cost")
+  receivedAt      DateTime  @map("received_at")
+  active          Boolean   @default(true)
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  medication      Medication                @relation(fields: [medicationId], references: [id])
+  administrations MedicationAdministration[]
+
+  @@index([clinicId, medicationId, expirationDate])
+  @@map("medication_batches")
+}
+
+model MedicationAdministration {
+  id             String   @id @default(cuid())
+  clinicId       String   @map("clinic_id")
+  sessionId      String   @map("session_id")
+  patientId      String   @map("patient_id")
+  medicationId   String   @map("medication_id")
+  batchId        String   @map("batch_id")
+  dose           Decimal  @db.Decimal(10, 3)
+  doseUnit       String   @map("dose_unit")
+  route          String
+  administeredAt DateTime @map("administered_at")
+  administeredBy String   @map("administered_by") // userId
+  doubleCheckBy  String?  @map("double_check_by") // userId — requerido si controlled
+  notes          String?
+  voided         Boolean  @default(false)
+  voidReason     String?  @map("void_reason")
+  charged        Boolean  @default(false)
+  chargeAmount   Decimal? @db.Decimal(10, 2) @map("charge_amount")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  session    Session         @relation(fields: [sessionId], references: [id])
+  medication Medication      @relation(fields: [medicationId], references: [id])
+  batch      MedicationBatch @relation(fields: [batchId], references: [id])
+
+  @@index([clinicId, sessionId])
+  @@index([clinicId, patientId, administeredAt])
+  @@map("medication_administrations")
+}
+
+model Study {
+  id                       String  @id @default(cuid())
+  clinicId                 String  @map("clinic_id")
+  code                     String
+  name                     String
+  category                 String  // serology, hematology, chemistry, etc.
+  price                    Decimal @db.Decimal(10, 2)
+  recommendedFrequencyDays Int?    @map("recommended_frequency_days")
+  preInstructions          String? @map("pre_instructions")
+  active                   Boolean @default(true)
+  createdAt                DateTime @default(now()) @map("created_at")
+
+  clinic Clinic       @relation(fields: [clinicId], references: [id])
+  orders StudyOrder[]
+
+  @@unique([clinicId, code])
+  @@index([clinicId, active])
+  @@map("studies")
+}
+
+model StudyOrder {
+  id            String    @id @default(cuid())
+  clinicId      String    @map("clinic_id")
+  patientId     String    @map("patient_id")
+  sessionId     String?   @map("session_id")
+  studyId       String    @map("study_id")
+  orderedBy     String    @map("ordered_by") // userId
+  laboratory    String?
+  // ordered | sample_taken | in_progress | completed | cancelled
+  status        String    @default("ordered")
+  scheduledDate DateTime? @map("scheduled_date")
+  takenAt       DateTime? @map("taken_at")
+  resultedAt    DateTime? @map("resulted_at")
+  resultData    Json?     @map("result_data")  // valores numéricos + rangos
+  resultPdfUrl  String?   @map("result_pdf_url")
+  notes         String?
+  price         Decimal   @db.Decimal(10, 2)
+  charged       Boolean   @default(false)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  study   Study    @relation(fields: [studyId], references: [id])
+  session Session? @relation(fields: [sessionId], references: [id])
+
+  @@index([clinicId, patientId, status])
+  @@index([clinicId, scheduledDate])
+  @@map("study_orders")
 }
 
 // ─────────────────────────────────────────────

@@ -6,6 +6,8 @@ export type {
   UserRole,
   PasswordResetToken,
   Patient,
+  Session,
+  SessionSchedule,
   AuditLog,
   Prisma,
 } from './generated/client';

@@ -1,10 +1,15 @@
-import type { Metadata } from 'next';
+'use client';
+
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { StudiesTab } from '@/components/studies/StudiesTab';
 
-export const metadata: Metadata = { title: 'Ficha del paciente' };
+const TABS = ['Datos', 'Clínico', 'Sesiones', 'Estudios', 'Cuenta', 'Fiscal'] as const;
+type Tab = (typeof TABS)[number];
 
 export default function FichaPacientePage() {
+  const [activeTab, setActiveTab] = useState<Tab>('Clínico');
   return (
     <div>
       {/* Header — Mockup 3 */}
@@ -36,11 +41,12 @@ export default function FichaPacientePage() {
 
       {/* Tabs */}
       <div className="flex gap-1 bg-ink-100 p-1 rounded-lg w-fit mb-3.5">
-        {['Datos', 'Clínico', 'Sesiones', 'Estudios', 'Cuenta', 'Fiscal'].map((tab) => (
+        {TABS.map((tab) => (
           <button
             key={tab}
+            onClick={() => setActiveTab(tab)}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-              tab === 'Clínico'
+              activeTab === tab
                 ? 'bg-white text-ink-900 shadow-sm'
                 : 'text-ink-700 hover:text-ink-900'
             }`}
@@ -50,7 +56,11 @@ export default function FichaPacientePage() {
         ))}
       </div>
 
-      {/* Grid 1.4fr + 1fr — Mockup 3 */}
+      {/* Pestaña Estudios */}
+      {activeTab === 'Estudios' && <StudiesTab />}
+
+      {/* Grid 1.4fr + 1fr — Mockup 3 (pestaña Clínico) */}
+      {activeTab === 'Clínico' && (
       <div className="grid gap-3.5" style={{ gridTemplateColumns: '1.4fr 1fr' }}>
         <div className="flex flex-col gap-3.5">
           {/* Gráfico PA */}
@@ -154,6 +164,7 @@ export default function FichaPacientePage() {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

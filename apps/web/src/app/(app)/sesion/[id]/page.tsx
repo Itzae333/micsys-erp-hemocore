@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { X, Plus, AlertTriangle, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { HourlyTable } from '@/components/session/HourlyTable';
+import { MedicationModal } from '@/components/session/MedicationModal';
 import { cn, formatCurrency } from '@/lib/utils';
 
 // ─── Datos demo alineados al Mockup 2 ───────────────────────────────────────
@@ -58,6 +59,7 @@ export default function SessionPage() {
   const [rows, setRows] = useState(INITIAL_ROWS);
   const [lastSaved, setLastSaved] = useState<Date | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
+  const [showMedModal, setShowMedModal] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const gain = (DEMO_SESSION.patient.weightPre - DEMO_SESSION.patient.dryWeight);
@@ -93,7 +95,7 @@ export default function SessionPage() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" size="md">
+          <Button variant="secondary" size="md" onClick={() => setShowMedModal(true)}>
             <Plus size={15} />
             Medicamento
           </Button>
@@ -218,6 +220,20 @@ export default function SessionPage() {
           </div>
         </div>
       </div>
+
+      {/* Modal de administración de medicamentos */}
+      {showMedModal && (
+        <MedicationModal
+          sessionId={DEMO_SESSION.id}
+          patientName={DEMO_SESSION.patient.name}
+          patientAllergies="heparina cálcica"
+          onClose={() => setShowMedModal(false)}
+          onAdminister={async (data) => {
+            console.log('Administrar:', data);
+            await new Promise((r) => setTimeout(r, 600));
+          }}
+        />
+      )}
     </div>
   );
 }
