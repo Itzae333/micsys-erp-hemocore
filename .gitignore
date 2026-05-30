@@ -15,7 +15,10 @@ build/
 # Turbo
 .turbo/
 
-# Prisma
+# Prisma generated client (se regenera con pnpm db:generate)
+packages/database/src/generated/
+
+# Prisma DB files
 *.db
 *.db-shm
 *.db-wal
