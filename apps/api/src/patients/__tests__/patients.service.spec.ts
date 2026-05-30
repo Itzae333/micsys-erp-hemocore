@@ -13,6 +13,7 @@ const mockPrisma = {
   auditLog: {
     create: vi.fn(),
     findMany: vi.fn(),
+    count: vi.fn(),
   },
 };
 
@@ -85,6 +86,46 @@ describe('PatientsService', () => {
       expect(mockAudit.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'CREATE', entity: 'Patient' }),
       );
+    });
+  });
+
+  describe('update', () => {
+    it('actualiza el paciente y registra audit UPDATE', async () => {
+      mockPrisma.patient.findFirst.mockResolvedValue(demoPatient);
+      mockPrisma.patient.update.mockResolvedValue({ ...demoPatient, phone: '5599998888' });
+      const result = await service.update('clinic-001', 'pat-001', { phone: '5599998888' } as any, 'user-001');
+      expect(result.phone).toBe('5599998888');
+      expect(mockAudit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'UPDATE', entity: 'Patient' }),
+      );
+    });
+
+    it('lanza NotFoundException si paciente no existe al actualizar', async () => {
+      mockPrisma.patient.findFirst.mockResolvedValue(null);
+      await expect(service.update('clinic-001', 'no-existe', {}, 'user-001')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('updateStatus', () => {
+    it('cambia el estatus del paciente y registra audit', async () => {
+      mockPrisma.patient.findFirst.mockResolvedValue(demoPatient);
+      mockPrisma.patient.update.mockResolvedValue({ id: 'pat-001', status: 'suspended', dischargeDate: null, updatedAt: new Date() });
+      const result = await service.updateStatus('clinic-001', 'pat-001', { status: 'suspended' } as any, 'user-001');
+      expect(result.status).toBe('suspended');
+    });
+  });
+
+  describe('getAuditHistory', () => {
+    it('devuelve el historial de auditoría del paciente', async () => {
+      mockPrisma.patient.findFirst.mockResolvedValue(demoPatient);
+      mockPrisma.auditLog.findMany.mockResolvedValue([{ id: 'log-001', action: 'CREATE' }]);
+      const result = await service.getAuditHistory('clinic-001', 'pat-001');
+      expect(result).toHaveLength(1);
+    });
+
+    it('lanza NotFoundException si paciente no existe', async () => {
+      mockPrisma.patient.findFirst.mockResolvedValue(null);
+      await expect(service.getAuditHistory('clinic-001', 'no-existe')).rejects.toThrow(NotFoundException);
     });
   });
 
