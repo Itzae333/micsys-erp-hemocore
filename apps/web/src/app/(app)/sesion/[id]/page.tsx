@@ -1,135 +1,285 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { X, Plus, AlertTriangle, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { HourlyTable } from '@/components/session/HourlyTable';
 import { MedicationModal } from '@/components/session/MedicationModal';
-import { cn, formatCurrency } from '@/lib/utils';
+import { CloseSessionModal } from '@/components/session/CloseSessionModal';
+import { apiRequest } from '@/lib/api';
+import { calcAge, cn, formatCurrency } from '@/lib/utils';
 
-// ─── Datos demo alineados al Mockup 2 ───────────────────────────────────────
-const DEMO_SESSION = {
-  id: 'SES-2026-00342',
-  folio: 'SES-2026-00342',
+// ─── Tipos ────────────────────────────────────────────────────────────────────
+
+interface SessionData {
+  id: string;
+  folio: string;
+  status: string;
+  scheduledAt: string;
+  startedAt: string | null;
+  weightPreKg: number | null;
+  weightPostKg: number | null;
+  data: Record<string, unknown>;
   patient: {
-    name: 'Juan Hernández García',
-    meta: 'M · 58 años · ERC etapa 5 · 3 años en HD',
-    dryWeight: 68.5,
-    weightPre: 71.2,
-    accessType: 'FAV radial',
-  },
-  prescription: {
-    duracion: 240,
-    qb: 350,
-    qd: 500,
-    ufObjetivo: 2500,
-    filtro: 'F8 HPS',
-    bicarbonato: 35,
-    heparina: '3000 UI bolo',
-  },
-  startedAt: '06:35',
-  station: 'Sillón 3',
-  status: 'in_progress',
-  medications: [
-    { name: 'Heparina sódica', dose: '3000 UI · IV · Bolo', time: '06:35', type: 'normal' },
-    { name: 'Eritropoyetina', dose: '4000 UI · SC', time: '07:15', type: 'normal' },
-    { name: 'Hierro sacarato', dose: '100 mg · IV', time: '08:00', type: 'normal' },
-    { name: 'SS 0.9% bolo', dose: '200 mL · IV', time: '08:48', type: 'incident' },
-  ],
-  charges: [
-    { concept: 'Sesión', amount: null, included: true },
-    { concept: 'Eritropoyetina', amount: 485 },
-    { concept: 'Hierro sacarato', amount: 320 },
-  ],
+    id: string;
+    firstName: string;
+    lastName: string;
+    birthDate: string;
+    gender: string;
+    dryWeightKg: number | null;
+    allergies: string | null;
+    primaryDiagnosis: string | null;
+    vascularAccessType: string | null;
+    vascularAccessLocation: string | null;
+    sessionsPerWeek: number | null;
+    sessionDuration: number | null;
+  };
+  station: { id: string; code: string; name: string } | null;
+}
+
+interface MedLog {
+  name: string;
+  dose: string;
+  time: string;
+  amount: number;
+  incident: boolean;
+}
+
+type HourlyRow = {
+  hora: string; ta: string; fc: string; temp: string; qb: string;
+  pv: string; pa: string; ufAcumulada: string; obs: string; incident?: boolean;
 };
 
-const INITIAL_ROWS = [
-  { hora: '06:35', ta: '140/85', fc: '78', temp: '36.5', qb: '350', pv: '+150', pa: '', ufAcumulada: '0', obs: '' },
-  { hora: '07:00', ta: '138/82', fc: '76', temp: '36.5', qb: '350', pv: '+155', pa: '', ufAcumulada: '320', obs: '' },
-  { hora: '07:30', ta: '132/80', fc: '74', temp: '36.6', qb: '350', pv: '+160', pa: '', ufAcumulada: '720', obs: '' },
-  { hora: '08:00', ta: '128/78', fc: '72', temp: '36.7', qb: '350', pv: '+165', pa: '', ufAcumulada: '1100', obs: '' },
-  { hora: '08:30', ta: '125/76', fc: '70', temp: '36.7', qb: '350', pv: '+170', pa: '', ufAcumulada: '1480', obs: '' },
-  { hora: '08:48', ta: '', fc: '', temp: '', qb: '', pv: '', pa: '', ufAcumulada: '', obs: 'Hipotensión leve · Bolo SS 200 mL', incident: true },
-  { hora: '09:00', ta: '118/74', fc: '72', temp: '36.6', qb: '350', pv: '+168', pa: '', ufAcumulada: '1820', obs: '' },
-];
+const ACCESS_LABEL: Record<string, string> = {
+  FAV: 'FAV', CATHETER: 'Catéter', GRAFT: 'Injerto',
+};
+
+// ─── Página ───────────────────────────────────────────────────────────────────
 
 export default function SessionPage() {
   const { id } = useParams<{ id: string }>();
-  const [rows, setRows] = useState(INITIAL_ROWS);
+  const router = useRouter();
+
+  const [session, setSession] = useState<SessionData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<HourlyRow[]>([]);
+  const [medications, setMedications] = useState<MedLog[]>([]);
   const [lastSaved, setLastSaved] = useState<Date | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
+  const [syncPending, setSyncPending] = useState(false);
   const [showMedModal, setShowMedModal] = useState(false);
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [closingSession, setClosingSession] = useState(false);
+  const [sessionPlan, setSessionPlan] = useState<{ name: string; sessionPrice: number } | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const gain = (DEMO_SESSION.patient.weightPre - DEMO_SESSION.patient.dryWeight);
-  const gainPct = (gain / DEMO_SESSION.patient.dryWeight * 100);
-  const totalCharges = DEMO_SESSION.charges.reduce((s, c) => s + (c.amount ?? 0), 0);
+  // ── Fetch sesión + plan activo del paciente ───────────────────────────────
+  useEffect(() => {
+    if (!id) return;
+    apiRequest<SessionData>('GET', `/sessions/${id}`)
+      .then((s) => {
+        setSession(s);
+        // Restaurar datos guardados
+        const saved = s.data as any;
+        if (saved?.rows?.length) setRows(saved.rows);
+        if (saved?.medications?.length) setMedications(saved.medications);
+        // Cargar plan activo del paciente
+        return apiRequest<{ plan: { name: string; sessionPrice: number } } | null>(
+          'GET', `/patients/${s.patient.id}/plan-assignment`,
+        );
+      })
+      .then((assignment) => {
+        if (assignment?.plan) {
+          setSessionPlan({ name: assignment.plan.name, sessionPrice: Number(assignment.plan.sessionPrice) });
+        }
+      })
+      .catch(() => setSession(null))
+      .finally(() => setLoading(false));
+  }, [id]);
 
-  const handleRowsChange = useCallback((updated: typeof INITIAL_ROWS) => {
-    setRows(updated);
+  // ── Autosave ──────────────────────────────────────────────────────────────
+  const autosave = useCallback((updatedRows: HourlyRow[], updatedMeds: MedLog[]) => {
+    if (!id) return;
     setDirty(true);
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      // En producción: PATCH /sessions/:id/data
-      setLastSaved(new Date());
-      setDirty(false);
+    saveTimer.current = setTimeout(async () => {
+      try {
+        await apiRequest('PATCH', `/sessions/${id}/data`, {
+          rows: updatedRows,
+          medications: updatedMeds,
+        });
+        setLastSaved(new Date());
+        setDirty(false);
+        setSyncPending(false);
+      } catch {
+        if (!navigator.onLine) {
+          // SW encola el PATCH vía Background Sync; lo enviará al reconectar
+          setSyncPending(true);
+          setDirty(false);
+        }
+        // Si hay red pero falla por otro motivo → reintentará en el próximo cambio
+      }
     }, 2000);
-  }, []);
+  }, [id]);
 
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
 
+  function handleRowsChange(updated: HourlyRow[]) {
+    setRows(updated);
+    autosave(updated, medications);
+  }
+
+  // ── Administrar medicamento ───────────────────────────────────────────────
+  async function handleAdminister(data: {
+    medicationId: string; batchId: string; dose: number; doseUnit: string;
+    route: string; notes?: string; doubleCheckBy?: string;
+  }) {
+    if (!session) return;
+    const result = await apiRequest<{
+      medication: { genericName: string }; dose: number; doseUnit: string;
+      route: string; chargeAmount: number; administeredAt: string;
+    }>('POST', `/sessions/${id}/medications`, {
+      ...data,
+      patientId: session.patient.id,
+    });
+    const newMed: MedLog = {
+      name: result.medication.genericName,
+      dose: `${result.dose} ${result.doseUnit} · ${result.route}`,
+      time: new Date(result.administeredAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
+      amount: result.chargeAmount,
+      incident: false,
+    };
+    const updatedMeds = [...medications, newMed];
+    setMedications(updatedMeds);
+    autosave(rows, updatedMeds);
+  }
+
+  // ── Cerrar sesión ─────────────────────────────────────────────────────────
+  async function handleCloseSession(data: { weightPostKg: number; notes?: string }) {
+    setClosingSession(true);
+    try {
+      await apiRequest('POST', `/sessions/${id}/end`, data);
+      router.push('/sala');
+    } catch (err) {
+      throw err; // el modal muestra el error
+    } finally {
+      setClosingSession(false);
+    }
+  }
+
+  // ── Loading / not found ───────────────────────────────────────────────────
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 h-64 text-ink-400">
+        <Spinner size={28} /><span className="text-[13px]">Cargando sesión…</span>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="flex items-center justify-center h-64 text-ink-400 text-sm">
+        Sesión no encontrada.
+      </div>
+    );
+  }
+
+  // ── Cálculos ──────────────────────────────────────────────────────────────
+  const p = session.patient;
+  const fullName = `${p.firstName} ${p.lastName}`;
+  const age = calcAge(p.birthDate);
+  const dryW = p.dryWeightKg ? Number(p.dryWeightKg) : null;
+  const preW = session.weightPreKg ? Number(session.weightPreKg) : null;
+  const gain = dryW && preW ? preW - dryW : null;
+  const gainPct = dryW && gain != null ? (gain / dryW) * 100 : null;
+  const accessLabel = [
+    p.vascularAccessType ? (ACCESS_LABEL[p.vascularAccessType] ?? p.vascularAccessType) : null,
+    p.vascularAccessLocation,
+  ].filter(Boolean).join(' ');
+
+  const startTime = session.startedAt
+    ? new Date(session.startedAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })
+    : '—';
+
+  const totalMedCharges  = medications.reduce((s, m) => s + (m.amount ?? 0), 0);
+  const sessionCharge    = sessionPlan?.sessionPrice ?? 0;
+  const totalSessionCost = sessionCharge + totalMedCharges;
+  const showChargesPanel = sessionCharge > 0 || totalMedCharges > 0;
+
   return (
-    <div className="flex flex-col h-full -m-8">
+    <div className="flex flex-col h-full -m-4 md:-m-6 lg:-m-8">
+      {showCloseModal && (
+        <CloseSessionModal
+          patient={{ name: fullName }}
+          weightPreKg={preW}
+          onConfirm={handleCloseSession}
+          onClose={() => setShowCloseModal(false)}
+        />
+      )}
       {/* Topbar de sesión */}
-      <div className="flex items-center justify-between px-8 py-4 bg-white border-b border-ink-200 shrink-0">
-        <div>
-          <h1 className="text-display-md font-bold text-ink-900">
-            Sesión #{DEMO_SESSION.folio} · {DEMO_SESSION.patient.name}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 py-3 lg:px-8 lg:py-4 bg-white border-b border-ink-200 shrink-0">
+        <div className="min-w-0">
+          <h1 className="text-base md:text-display-md font-bold text-ink-900 truncate">
+            Sesión #{session.folio} · {fullName}
           </h1>
           <p className="text-body-sm text-ink-500 mt-0.5">
-            {DEMO_SESSION.station} · Iniciada {DEMO_SESSION.startedAt} ·{' '}
-            <span className={cn('font-medium', dirty ? 'text-clinical-warning' : 'text-clinical-success')}>
-              {dirty ? 'Guardando…' : lastSaved ? 'Autoguardado' : 'Sin cambios'}
+            {session.station?.name ?? '—'} · Iniciada {startTime} ·{' '}
+            <span className={cn('font-medium', syncPending ? 'text-clinical-warning' : dirty ? 'text-clinical-warning' : 'text-clinical-success')}>
+              {syncPending
+                ? 'En cola — se enviará al reconectar'
+                : dirty
+                  ? 'Guardando…'
+                  : lastSaved
+                    ? `Autoguardado ${lastSaved.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}`
+                    : 'Sin cambios'}
             </span>
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2 shrink-0">
           <Button variant="secondary" size="md" onClick={() => setShowMedModal(true)}>
-            <Plus size={15} />
-            Medicamento
+            <Plus size={15} /> <span className="hidden sm:inline">Medicamento</span>
           </Button>
           <Button variant="secondary" size="md">
-            <AlertTriangle size={15} />
-            Incidencia
+            <AlertTriangle size={15} /> <span className="hidden sm:inline">Incidencia</span>
           </Button>
-          <Button size="md">
-            <X size={15} />
-            Cerrar sesión
+          <Button size="md" onClick={() => setShowCloseModal(true)} disabled={closingSession}>
+            {closingSession ? <Spinner size={14} /> : <X size={15} />}
+            <span className="hidden sm:inline">{closingSession ? 'Cerrando…' : 'Cerrar sesión'}</span>
           </Button>
         </div>
       </div>
 
-      {/* Layout 3 columnas — Mockup 2 */}
-      <div className="flex-1 overflow-hidden grid gap-3 p-4" style={{ gridTemplateColumns: '280px 1fr 220px' }}>
+      {/* Paneles — stack en móvil, 3 columnas en desktop */}
+      <div
+        className="flex-1 flex flex-col overflow-auto lg:overflow-hidden lg:grid gap-3 p-3 lg:p-4"
+        style={{ gridTemplateColumns: '280px 1fr 220px' }}
+      >
 
-        {/* Panel izquierdo — Paciente + Prescripción */}
-        <div className="bg-white border border-ink-200 rounded-xl p-4 overflow-y-auto flex flex-col gap-4">
+        {/* Panel izquierdo */}
+        <div className="bg-white border border-ink-200 rounded-xl p-4 lg:overflow-y-auto flex flex-col gap-4">
           <div>
             <p className="text-eyebrow text-ink-500 uppercase mb-2">Paciente</p>
-            <p className="text-base font-bold text-ink-900">{DEMO_SESSION.patient.name}</p>
-            <p className="text-xs text-ink-500 mt-0.5">{DEMO_SESSION.patient.meta}</p>
+            <p className="text-base font-bold text-ink-900">{fullName}</p>
+            <p className="text-xs text-ink-500 mt-0.5">
+              {p.gender === 'M' ? 'M' : p.gender === 'F' ? 'F' : '—'} · {age} años
+              {p.primaryDiagnosis && ` · ${p.primaryDiagnosis.slice(0, 20)}`}
+              {p.sessionsPerWeek && ` · ${p.sessionsPerWeek} ses/sem`}
+            </p>
           </div>
+
           <div className="space-y-0">
             {[
-              ['Peso seco', `${DEMO_SESSION.patient.dryWeight} kg`],
-              ['Peso pre', `${DEMO_SESSION.patient.weightPre} kg`],
-              ['Ganancia', `+${gainPct.toFixed(2)}%`, gainPct > 5 ? 'text-clinical-warning' : ''],
-              ['Acceso', DEMO_SESSION.patient.accessType],
+              ['Peso seco', dryW ? `${dryW} kg` : '—', ''],
+              ['Peso pre', preW ? `${preW} kg` : '—', ''],
+              ['Ganancia', gainPct != null ? `+${gainPct.toFixed(2)}%` : '—', gainPct && gainPct > 5 ? 'text-clinical-warning' : ''],
+              ['Acceso', accessLabel || '—', ''],
+              ['Alergias', p.allergies ?? 'Sin alergias', p.allergies ? 'text-clinical-critical text-xs' : 'text-xs text-ink-400'],
             ].map(([k, v, cls]) => (
               <div key={k} className="flex justify-between py-1.5 border-b border-ink-100 last:border-0 text-sm">
                 <span className="text-ink-500">{k}</span>
-                <span className={cn('font-semibold', cls)}>{v}</span>
+                <span className={cn('font-semibold text-right max-w-[55%]', cls || 'text-ink-900')}>{v}</span>
               </div>
             ))}
           </div>
@@ -138,13 +288,8 @@ export default function SessionPage() {
             <p className="text-eyebrow text-ink-500 uppercase mb-2">Prescripción</p>
             <div className="space-y-0">
               {[
-                ['Duración', `${DEMO_SESSION.prescription.duracion} min`],
-                ['QB', `${DEMO_SESSION.prescription.qb} mL/min`],
-                ['QD', `${DEMO_SESSION.prescription.qd} mL/min`],
-                ['UF objetivo', `${DEMO_SESSION.prescription.ufObjetivo.toLocaleString('es-MX')} mL`],
-                ['Filtro', DEMO_SESSION.prescription.filtro],
-                ['Bicarbonato', `${DEMO_SESSION.prescription.bicarbonato} mEq/L`],
-                ['Heparina', DEMO_SESSION.prescription.heparina],
+                ['Duración', p.sessionDuration ? `${p.sessionDuration} min` : '—'],
+                ['Turno', p.shift ?? '—'],
               ].map(([k, v]) => (
                 <div key={k} className="flex justify-between py-1.5 border-b border-ink-100 last:border-0 text-sm">
                   <span className="text-ink-500">{k}</span>
@@ -154,7 +299,7 @@ export default function SessionPage() {
             </div>
           </div>
 
-          {gainPct > 5 && (
+          {gainPct && gainPct > 5 && (
             <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2.5 text-xs text-clinical-warning">
               Ganancia interdialítica del {gainPct.toFixed(1)}% — revisa UF antes de iniciar.
             </div>
@@ -162,76 +307,78 @@ export default function SessionPage() {
         </div>
 
         {/* Panel central — Tabla horaria */}
-        <div className="bg-white border border-ink-200 rounded-xl p-4 overflow-y-auto">
+        <div className="bg-white border border-ink-200 rounded-xl p-4 lg:overflow-y-auto overflow-x-auto">
           <HourlyTable
             rows={rows as any}
             onChange={handleRowsChange as any}
             lastSaved={lastSaved}
-            editingUsers={['Enfermera Sofía']}
+            editingUsers={[]}
           />
         </div>
 
         {/* Panel derecho — Medicamentos + Cargos */}
-        <div className="bg-white border border-ink-200 rounded-xl p-4 overflow-y-auto flex flex-col gap-4">
+        <div className="bg-white border border-ink-200 rounded-xl p-4 lg:overflow-y-auto flex flex-col gap-4">
           <div>
             <p className="text-eyebrow text-ink-500 uppercase mb-2">Medicamentos hoy</p>
-            <div className="flex flex-col gap-2">
-              {DEMO_SESSION.medications.map((m, i) => (
-                <div
-                  key={i}
-                  className={cn(
-                    'flex items-start justify-between p-2.5 rounded-lg',
-                    m.type === 'incident' ? 'bg-amber-50' : 'bg-red-50',
-                  )}
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className={cn('text-xs font-semibold truncate', m.type === 'incident' ? 'text-clinical-warning' : 'text-brand-700')}>
-                      {m.name}
-                    </p>
-                    <p className={cn('text-meta mt-0.5', m.type === 'incident' ? 'text-amber-700' : 'text-brand-800')}>
-                      {m.dose}
-                    </p>
+            {medications.length === 0 ? (
+              <p className="text-xs text-ink-400">Sin medicamentos registrados.</p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {medications.map((m, i) => (
+                  <div key={i} className={cn('flex items-start justify-between p-2.5 rounded-lg', m.incident ? 'bg-amber-50' : 'bg-red-50')}>
+                    <div className="flex-1 min-w-0">
+                      <p className={cn('text-xs font-semibold truncate', m.incident ? 'text-clinical-warning' : 'text-brand-700')}>{m.name}</p>
+                      <p className={cn('text-meta mt-0.5', m.incident ? 'text-amber-700' : 'text-brand-800')}>{m.dose}</p>
+                    </div>
+                    <div className="flex items-center gap-1 text-meta text-ink-500 shrink-0 ml-2">
+                      <Clock size={9} />{m.time}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1 text-meta text-ink-500 shrink-0 ml-2">
-                    <Clock size={9} />
-                    {m.time}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="border-t border-ink-200 pt-3">
-            <p className="text-eyebrow text-ink-500 uppercase mb-2">Cargos generados</p>
-            <div className="space-y-0">
-              {DEMO_SESSION.charges.map((c, i) => (
-                <div key={i} className="flex justify-between py-1.5 border-b border-ink-100 last:border-0 text-xs">
-                  <span className="text-ink-700">{c.concept}</span>
-                  <span className="font-semibold text-ink-900">
-                    {c.included ? 'incl. plan' : formatCurrency(c.amount!)}
+          {showChargesPanel && (
+            <div className="border-t border-ink-200 pt-3">
+              <p className="text-eyebrow text-ink-500 uppercase mb-2">Cargos generados</p>
+              <div className="space-y-0">
+                {/* Cargo de sesión por plan */}
+                <div className="flex justify-between py-1.5 border-b border-ink-100 text-xs">
+                  <div className="min-w-0">
+                    <span className="text-ink-700">Sesión</span>
+                    {sessionPlan && (
+                      <span className="ml-1 text-ink-400 truncate">· {sessionPlan.name}</span>
+                    )}
+                  </div>
+                  <span className="font-semibold text-ink-900 shrink-0 ml-2">
+                    {sessionCharge > 0 ? formatCurrency(sessionCharge) : 'Sin plan'}
                   </span>
                 </div>
-              ))}
-              <div className="flex justify-between pt-2 text-sm font-bold">
-                <span>Total sesión</span>
-                <span className="text-brand-600">{formatCurrency(totalCharges)}</span>
+                {/* Medicamentos con cargo */}
+                {medications.filter(m => m.amount > 0).map((m, i) => (
+                  <div key={i} className="flex justify-between py-1.5 border-b border-ink-100 last:border-0 text-xs">
+                    <span className="text-ink-700 truncate max-w-[110px]">{m.name}</span>
+                    <span className="font-semibold text-ink-900">{formatCurrency(m.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between pt-2 text-sm font-bold border-t border-ink-200 mt-1">
+                  <span className="text-ink-700">Total sesión</span>
+                  <span className="text-brand-600">{formatCurrency(totalSessionCost)}</span>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* Modal de administración de medicamentos */}
       {showMedModal && (
         <MedicationModal
-          sessionId={DEMO_SESSION.id}
-          patientName={DEMO_SESSION.patient.name}
-          patientAllergies="heparina cálcica"
+          sessionId={session.id}
+          patientName={fullName}
+          patientAllergies={p.allergies ?? undefined}
           onClose={() => setShowMedModal(false)}
-          onAdminister={async (data) => {
-            console.log('Administrar:', data);
-            await new Promise((r) => setTimeout(r, 600));
-          }}
+          onAdminister={async (data) => { await handleAdminister(data); }}
         />
       )}
     </div>

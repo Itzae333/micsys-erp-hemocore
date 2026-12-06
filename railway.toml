@@ -1,0 +1,10 @@
+[build]
+builder = "nixpacks"
+buildCommand = "pnpm install --frozen-lockfile && pnpm --filter @hemocore/database run generate && pnpm --filter @hemocore/api... run build"
+
+[deploy]
+startCommand = "pnpm --filter @hemocore/database run migrate:prod && node apps/api/dist/main"
+healthcheckPath = "/api/v1/health"
+healthcheckTimeout = 100
+restartPolicyType = "on_failure"
+restartPolicyMaxRetries = 3

@@ -20,6 +20,7 @@ export interface ApiError {
 export interface JwtPayload {
   sub: string;
   email: string;
+  fullName: string;
   clinicId: string;
   roles: string[];
   iat?: number;

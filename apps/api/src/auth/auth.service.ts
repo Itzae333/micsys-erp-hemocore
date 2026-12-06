@@ -101,7 +101,7 @@ export class AuthService {
     });
 
     const roles = user.roles.map((ur) => ur.role.code);
-    return this.generateTokens(user.id, user.email, user.clinicId, roles);
+    return this.generateTokens(user.id, user.email, user.fullName, user.clinicId, roles);
   }
 
   async refresh(refreshToken: string) {
@@ -115,7 +115,7 @@ export class AuthService {
       });
       if (!user) throw new UnauthorizedException();
       const roles = user.roles.map((ur) => ur.role.code);
-      return this.generateTokens(user.id, user.email, user.clinicId, roles);
+      return this.generateTokens(user.id, user.email, user.fullName, user.clinicId, roles);
     } catch {
       throw new UnauthorizedException('Token de refresco no válido. Inicia sesión nuevamente.');
     }
@@ -193,8 +193,8 @@ export class AuthService {
     return { message: 'Contraseña actualizada correctamente. Inicia sesión.' };
   }
 
-  private generateTokens(userId: string, email: string, clinicId: string, roles: string[]) {
-    const payload: JwtPayload = { sub: userId, email, clinicId, roles };
+  private generateTokens(userId: string, email: string, fullName: string, clinicId: string, roles: string[]) {
+    const payload: JwtPayload = { sub: userId, email, fullName, clinicId, roles };
     const accessToken = this.jwt.sign(payload, {
       secret: process.env.JWT_SECRET,
       expiresIn: (process.env.JWT_EXPIRES_IN ?? '15m') as any,

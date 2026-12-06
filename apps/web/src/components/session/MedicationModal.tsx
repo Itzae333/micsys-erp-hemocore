@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { cn, formatCurrency } from '@/lib/utils';
+import { apiRequest } from '@/lib/api';
 
 // ─── Tipos locales ────────────────────────────────────────────────────────────
 interface MedSuggestion {
@@ -24,14 +25,6 @@ interface MedSuggestion {
   nextExpiry?: string;
   batches: { id: string; batchNumber: string; currentQuantity: number; expirationDate: string }[];
 }
-
-// ─── Datos demo ───────────────────────────────────────────────────────────────
-const DEMO_MEDS: MedSuggestion[] = [
-  { id: 'm1', genericName: 'Eritropoyetina alfa', commercialName: 'Eprex', concentration: '4000 UI/0.4mL', unit: 'UI', route: 'SC', controlled: false, unitPrice: 485, totalStock: 24, nextExpiry: '2026-12-15', batches: [{ id: 'b1', batchNumber: 'EP-2024-001', currentQuantity: 24, expirationDate: '2026-12-15' }] },
-  { id: 'm2', genericName: 'Hierro sacarato', commercialName: 'Venofer', concentration: '20mg/mL', unit: 'mg', route: 'IV', controlled: false, unitPrice: 320, totalStock: 12, nextExpiry: '2026-09-30', batches: [{ id: 'b2', batchNumber: 'VF-2024-003', currentQuantity: 12, expirationDate: '2026-09-30' }] },
-  { id: 'm3', genericName: 'Heparina sódica', concentration: '5000 UI/mL', unit: 'UI', route: 'IV', controlled: true, unitPrice: 45, totalStock: 35, nextExpiry: '2026-08-20', batches: [{ id: 'b3', batchNumber: 'HEP-2024-002', currentQuantity: 35, expirationDate: '2026-08-20' }] },
-  { id: 'm4', genericName: 'Cloruro de sodio 0.9%', commercialName: 'SS 0.9%', concentration: '0.9%', unit: 'mL', route: 'IV', controlled: false, unitPrice: 35, totalStock: 48, nextExpiry: '2027-03-10', batches: [{ id: 'b4', batchNumber: 'SS-2024-010', currentQuantity: 48, expirationDate: '2027-03-10' }] },
-];
 
 const Schema = z.object({
   dose: z.coerce.number().positive('La dosis debe ser mayor a 0'),
@@ -69,19 +62,20 @@ export function MedicationModal({ sessionId, patientName, patientAllergies, onCl
 
   const dose = watch('dose');
 
-  // Autocomplete con debounce 300ms
+  // Autocomplete con debounce 300ms — busca en el catálogo real
   const handleSearch = useCallback((value: string) => {
     setQuery(value);
     setSelected(null);
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      if (value.length < 2) { setSuggestions([]); return; }
-      const q = value.toLowerCase();
-      setSuggestions(DEMO_MEDS.filter((m) =>
-        m.genericName.toLowerCase().includes(q) ||
-        m.commercialName?.toLowerCase().includes(q),
-      ));
-      setShowDropdown(true);
+    debounceRef.current = setTimeout(async () => {
+      if (value.length < 2) { setSuggestions([]); setShowDropdown(false); return; }
+      try {
+        const data = await apiRequest<MedSuggestion[]>('GET', `/medications?search=${encodeURIComponent(value)}`);
+        setSuggestions(data);
+        setShowDropdown(true);
+      } catch {
+        setSuggestions([]);
+      }
     }, 300);
   }, []);
 
@@ -102,7 +96,11 @@ export function MedicationModal({ sessionId, patientName, patientAllergies, onCl
   const estimatedCharge = selected && dose ? Number(selected.unitPrice) * dose : null;
 
   async function onSubmit(values: FormValues) {
-    if (!selected || !bestBatch) return;
+    if (!selected) return;
+    if (!bestBatch || selected.totalStock <= 0) {
+      setError('Sin stock disponible para este medicamento. Registra un lote en el módulo de Medicamentos antes de administrar.');
+      return;
+    }
     if (allergyAlert && !allergyOverride && !values.overrideAllergyReason) {
       setError('Debes confirmar el motivo de administración con alergia conocida.');
       return;

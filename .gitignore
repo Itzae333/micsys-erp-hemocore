@@ -43,3 +43,9 @@ coverage/
 # Playwright
 playwright-report/
 test-results/
+
+# next-pwa — artefactos generados en build (no versionar)
+apps/web/public/sw.js
+apps/web/public/sw.js.map
+apps/web/public/workbox-*.js
+apps/web/public/workbox-*.js.map

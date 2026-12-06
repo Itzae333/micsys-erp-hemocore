@@ -1,0 +1,13 @@
+<svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="favDrop" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E63946"/>
+      <stop offset="100%" stop-color="#A8071A"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(16, 17)">
+    <path d="M 0 -13 C 7.5 -5, 10.5 1, 10.5 6 C 10.5 12, 4.5 15.5, 0 15.5 C -4.5 15.5, -10.5 12, -10.5 6 C -10.5 1, -7.5 -5, 0 -13 Z" fill="url(#favDrop)"/>
+    <circle cx="0" cy="6" r="4.5" fill="#FFFFFF"/>
+    <circle cx="0" cy="6" r="2.8" fill="#0B5394"/>
+  </g>
+</svg>

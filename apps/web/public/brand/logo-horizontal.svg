@@ -1,0 +1,22 @@
+<svg width="680" height="200" viewBox="0 0 680 200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="hcDrop" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E63946"/>
+      <stop offset="100%" stop-color="#A8071A"/>
+    </linearGradient>
+    <linearGradient id="hcCore" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E5BA8"/>
+      <stop offset="100%" stop-color="#0B5394"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(140, 100)">
+    <path d="M 0 -50 C 28 -20, 38 5, 38 22 C 38 47, 18 62, 0 62 C -18 62, -38 47, -38 22 C -38 5, -28 -20, 0 -50 Z" fill="url(#hcDrop)"/>
+    <circle cx="0" cy="22" r="16" fill="#FFFFFF"/>
+    <circle cx="0" cy="22" r="11" fill="url(#hcCore)"/>
+    <path d="M -7 22 L -3 22 L -1 16 L 2 28 L 4 22 L 7 22" stroke="#FFFFFF" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(220, 100)">
+    <text x="0" y="6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="56" font-weight="700" fill="#1A1A1A" letter-spacing="-2">Hemo<tspan fill="#C8102E">Core</tspan></text>
+    <text x="2" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#6B7280" letter-spacing="4">ERP CLÍNICO · HEMODIÁLISIS</text>
+  </g>
+</svg>

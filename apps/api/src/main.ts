@@ -10,7 +10,13 @@ async function bootstrap() {
     logger: ['error', 'warn', 'log'],
   });
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      // La API es consumida cross-origin desde Vercel — CORP same-origin bloquearía
+      // el service worker del frontend al intentar cachear respuestas de la API
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(cookieParser());
   app.enableCors({
     origin: process.env.APP_URL ?? 'http://localhost:3000',

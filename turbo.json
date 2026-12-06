@@ -11,6 +11,10 @@
       "cache": false,
       "persistent": true
     },
+    "dev:lan": {
+      "cache": false,
+      "persistent": true
+    },
     "lint": {
       "dependsOn": ["^lint"]
     },

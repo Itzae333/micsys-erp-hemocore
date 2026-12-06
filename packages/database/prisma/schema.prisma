@@ -1,7 +1,7 @@
 generator client {
   provider      = "prisma-client-js"
   output        = "../src/generated/client"
-  binaryTargets = ["native"]
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
 }
 
 datasource db {
@@ -29,6 +29,7 @@ model Clinic {
   users             User[]
   patients          Patient[]
   auditLogs         AuditLog[]
+  informedConsents  InformedConsent[]
   clinicalTemplates ClinicalTemplate[]
   dialysisStations  DialysisStation[]
   medications       Medication[]
@@ -37,6 +38,19 @@ model Clinic {
   supplies          Supply[]
   sessionKits       SessionKit[]
   physicalCounts    PhysicalCount[]
+  suppliers         Supplier[]
+  purchaseOrders    PurchaseOrder[]
+  treatmentPlans    TreatmentPlan[]
+  priceLists        PriceList[]
+  patientAccounts   PatientAccount[]
+  cfdiDocuments         CfdiDocument[]
+  systemAlerts          SystemAlert[]
+  systemSettings        SystemSetting[]
+  notificationTemplates NotificationTemplate[]
+  savedReports          SavedReport[]
+  documentTemplates     DocumentTemplate[]
+  employees             Employee[]
+  payrollPeriods        PayrollPeriod[]
 
   @@map("clinics")
 }
@@ -57,13 +71,17 @@ model User {
   active           Boolean   @default(true)
   lastLoginAt      DateTime? @map("last_login_at")
   failedAttempts   Int       @default(0) @map("failed_attempts")
-  lockedUntil      DateTime? @map("locked_until")
-  createdAt        DateTime  @default(now()) @map("created_at")
+  lockedUntil        DateTime? @map("locked_until")
+  cedulaProfesional  String?   @map("cedula_profesional")
+  createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
-  clinic    Clinic     @relation(fields: [clinicId], references: [id])
-  roles     UserRole[]
-  auditLogs AuditLog[]
+  clinic          Clinic            @relation(fields: [clinicId], references: [id])
+  roles           UserRole[]
+  auditLogs       AuditLog[]
+  doctorConsents  InformedConsent[] @relation("DoctorConsents")
+  creatorConsents InformedConsent[] @relation("CreatorConsents")
+  employee        Employee?
 
   @@unique([clinicId, email])
   @@index([clinicId])
@@ -185,8 +203,15 @@ model Patient {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  clinic   Clinic    @relation(fields: [clinicId], references: [id])
-  sessions Session[]
+  clinic               Clinic                   @relation(fields: [clinicId], references: [id])
+  sessions             Session[]
+  account              PatientAccount?
+  planAssignments      PatientPlanAssignment[]
+  cfdiDocuments        CfdiDocument[]
+  collectionActivities CollectionActivity[]
+  portalAccount        PatientPortalAccount?
+  patientRequests      PatientRequest[]
+  informedConsents     InformedConsent[]
 
   @@index([clinicId, status])
   @@index([clinicId, lastName, firstName])
@@ -659,6 +684,708 @@ model PhysicalCountItem {
 }
 
 // ─────────────────────────────────────────────
+// FASE 5 — MANTENIMIENTO Y ÓSMOSIS
+// ─────────────────────────────────────────────
+
+model Equipment {
+  id              String    @id @default(cuid())
+  clinicId        String    @map("clinic_id")
+  code            String
+  // osmosis | dialysis_machine | autoclave | chair | auxiliary
+  type            String
+  brand           String?
+  model           String?   @map("model_name")
+  serialNumber    String?   @map("serial_number")
+  acquisitionDate DateTime? @map("acquisition_date")
+  warrantyEndDate DateTime? @map("warranty_end_date")
+  location        String?
+  // operational | maintenance | out_of_service
+  status          String    @default("operational")
+  notes           String?
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  documents        EquipmentDocument[]
+  maintenancePlans MaintenancePlan[]
+  maintenanceLogs  MaintenanceLog[]
+  faultReports     FaultReport[]
+  preStartChecks   PreStartCheck[]
+  disinfectionLogs OsmosisDisinfectionLog[]
+  pressureLogs     OsmosisPressureLog[]
+
+  @@unique([clinicId, code])
+  @@index([clinicId, type, status])
+  @@map("equipment")
+}
+
+model EquipmentDocument {
+  id          String   @id @default(cuid())
+  equipmentId String   @map("equipment_id")
+  name        String
+  // manual | certificate | invoice | warranty
+  type        String
+  url         String
+  uploadedAt  DateTime @default(now()) @map("uploaded_at")
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id])
+
+  @@map("equipment_documents")
+}
+
+model OsmosisDisinfectionLog {
+  id            String    @id @default(cuid())
+  clinicId      String    @map("clinic_id")
+  equipmentId   String    @map("equipment_id")
+  // chemical | thermal
+  type          String
+  // peracetic_acid | sodium_hypochlorite | citric_acid
+  agent         String?
+  concentration String?
+  batchNumber   String?   @map("batch_number")
+  startedAt     DateTime  @map("started_at")
+  endedAt       DateTime? @map("ended_at")
+  responsibleId String    @map("responsible_id")
+  observations  String?
+  signatureUrl  String?   @map("signature_url")
+  pdfUrl        String?   @map("pdf_url")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id])
+
+  @@index([clinicId, equipmentId, startedAt])
+  @@map("osmosis_disinfection_logs")
+}
+
+model OsmosisPressureLog {
+  id                   String    @id @default(cuid())
+  clinicId             String    @map("clinic_id")
+  equipmentId          String    @map("equipment_id")
+  measuredAt           DateTime  @map("measured_at")
+  // morning | afternoon | night
+  shift                String?
+  feedPressure         Decimal?  @db.Decimal(8, 2) @map("feed_pressure")
+  postFilterPressure   Decimal?  @db.Decimal(8, 2) @map("post_filter_pressure")
+  rejectPressure       Decimal?  @db.Decimal(8, 2) @map("reject_pressure")
+  permeatePressure     Decimal?  @db.Decimal(8, 2) @map("permeate_pressure")
+  feedConductivity     Decimal?  @db.Decimal(8, 2) @map("feed_conductivity")
+  permeateConductivity Decimal?  @db.Decimal(8, 2) @map("permeate_conductivity")
+  ionRejection         Decimal?  @db.Decimal(5, 2) @map("ion_rejection")
+  temperature          Decimal?  @db.Decimal(5, 2)
+  ph                   Decimal?  @db.Decimal(4, 2)
+  permeateFlow         Decimal?  @db.Decimal(8, 2) @map("permeate_flow")
+  rejectFlow           Decimal?  @db.Decimal(8, 2) @map("reject_flow")
+  residualChlorine     Decimal?  @db.Decimal(6, 3) @map("residual_chlorine")
+  hardness             Decimal?  @db.Decimal(8, 2)
+  outOfRange           Boolean   @default(false) @map("out_of_range")
+  observations         String?
+  responsibleId        String    @map("responsible_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id])
+
+  @@index([clinicId, equipmentId, measuredAt])
+  @@map("osmosis_pressure_logs")
+}
+
+model WaterQualityTest {
+  id          String    @id @default(cuid())
+  clinicId    String    @map("clinic_id")
+  // endotoxins | bacterial_culture | chemical_full
+  type        String
+  sampleDate  DateTime  @map("sample_date")
+  resultDate  DateTime? @map("result_date")
+  laboratory  String
+  results     Json
+  withinNorm  Boolean?  @map("within_norm")
+  pdfUrl      String?   @map("pdf_url")
+  notes       String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([clinicId, type, sampleDate])
+  @@map("water_quality_tests")
+}
+
+model MaintenancePlan {
+  id            String  @id @default(cuid())
+  clinicId      String  @map("clinic_id")
+  equipmentId   String  @map("equipment_id")
+  name          String
+  // preventive | consumable_change | calibration
+  type          String
+  frequencyDays Int     @map("frequency_days")
+  checklist     Json    // [{id, description, type: ok/fail/measure, required}]
+  active        Boolean @default(true)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  equipment Equipment      @relation(fields: [equipmentId], references: [id])
+  logs      MaintenanceLog[]
+
+  @@index([clinicId, equipmentId])
+  @@map("maintenance_plans")
+}
+
+model MaintenanceLog {
+  id               String    @id @default(cuid())
+  clinicId         String    @map("clinic_id")
+  equipmentId      String    @map("equipment_id")
+  planId           String?   @map("plan_id")
+  // preventive | corrective | consumable_change
+  type             String
+  startedAt        DateTime  @map("started_at")
+  endedAt          DateTime? @map("ended_at")
+  responsibleId    String    @map("responsible_id")
+  checklistData    Json?     @map("checklist_data")
+  partsUsed        Json?     @map("parts_used")
+  laborCost        Decimal?  @db.Decimal(10, 2) @map("labor_cost")
+  partsCost        Decimal?  @db.Decimal(10, 2) @map("parts_cost")
+  externalService  Boolean   @default(false) @map("external_service")
+  externalProvider String?   @map("external_provider")
+  description      String
+  // completed | pending_parts | cancelled
+  result           String
+  signatureUrl     String?   @map("signature_url")
+  pdfUrl           String?   @map("pdf_url")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  equipment Equipment        @relation(fields: [equipmentId], references: [id])
+  plan      MaintenancePlan? @relation(fields: [planId], references: [id])
+
+  @@index([clinicId, equipmentId, startedAt])
+  @@map("maintenance_logs")
+}
+
+model FaultReport {
+  id          String    @id @default(cuid())
+  clinicId    String    @map("clinic_id")
+  equipmentId String    @map("equipment_id")
+  reportedAt  DateTime  @map("reported_at")
+  reportedBy  String    @map("reported_by")
+  // low | medium | high | critical
+  urgency     String
+  description String
+  // reported | diagnosing | repairing | waiting_parts | resolved | cancelled
+  status      String    @default("reported")
+  diagnosis   String?
+  resolution  String?
+  resolvedAt  DateTime? @map("resolved_at")
+  downtimeHours Decimal? @db.Decimal(8, 2) @map("downtime_hours")
+  cost        Decimal?  @db.Decimal(10, 2)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id])
+
+  @@index([clinicId, equipmentId, status])
+  @@map("fault_reports")
+}
+
+model PreStartCheck {
+  id            String   @id @default(cuid())
+  clinicId      String   @map("clinic_id")
+  equipmentId   String   @map("equipment_id")
+  checkedAt     DateTime @map("checked_at")
+  checkedBy     String   @map("checked_by")
+  // morning | afternoon | night
+  shift         String
+  checklistData Json     @map("checklist_data")
+  passed        Boolean
+  observations  String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id])
+
+  @@index([clinicId, equipmentId, checkedAt])
+  @@map("pre_start_checks")
+}
+
+// ─────────────────────────────────────────────
+// FASE 6 — COMPRAS Y PROVEEDORES
+// ─────────────────────────────────────────────
+
+model Supplier {
+  id             String   @id @default(cuid())
+  clinicId       String   @map("clinic_id")
+  legalName      String   @map("legal_name")
+  commercialName String?  @map("commercial_name")
+  rfc            String?
+  contactName    String?  @map("contact_name")
+  email          String?
+  phone          String?
+  addressStreet  String?  @map("address_street")
+  addressNumber  String?  @map("address_number")
+  addressCity    String?  @map("address_city")
+  addressState   String?  @map("address_state")
+  addressZip     String?  @map("address_zip")
+  bankName       String?  @map("bank_name")
+  bankAccount    String?  @map("bank_account")
+  bankClabe      String?  @map("bank_clabe")
+  paymentTerms   String?  @map("payment_terms")
+  deliveryDays   Int?     @map("delivery_days")
+  rating         Int      @default(0)
+  active         Boolean  @default(true)
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  clinic         Clinic           @relation(fields: [clinicId], references: [id])
+  prices         SupplierPrice[]
+  purchaseOrders PurchaseOrder[]
+  payables       Payable[]
+  documents      SupplierDocument[]
+
+  @@index([clinicId, active])
+  @@map("suppliers")
+}
+
+model SupplierDocument {
+  id         String    @id @default(cuid())
+  supplierId String    @map("supplier_id")
+  type       String
+  name       String
+  url        String
+  validUntil DateTime? @map("valid_until")
+  uploadedAt DateTime  @default(now()) @map("uploaded_at")
+
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@map("supplier_documents")
+}
+
+model SupplierPrice {
+  id         String    @id @default(cuid())
+  supplierId String    @map("supplier_id")
+  itemType   String    @map("item_type")
+  itemId     String    @map("item_id")
+  price      Decimal   @db.Decimal(12, 4)
+  currency   String    @default("MXN")
+  validFrom  DateTime  @default(now()) @map("valid_from")
+  validUntil DateTime? @map("valid_until")
+  notes      String?
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([itemType, itemId])
+  @@map("supplier_prices")
+}
+
+model PurchaseRequisition {
+  id            String    @id @default(cuid())
+  clinicId      String    @map("clinic_id")
+  folio         String
+  requestedBy   String    @map("requested_by")
+  requestedAt   DateTime  @default(now()) @map("requested_at")
+  reason        String?
+  status        String    @default("draft")
+  approvedBy    String?   @map("approved_by")
+  approvedAt    DateTime? @map("approved_at")
+  notes         String?
+  returnNotes   String?   @map("return_notes")
+  purchaseOrderId String? @map("purchase_order_id")
+
+  items         PurchaseRequisitionItem[]
+
+  @@unique([clinicId, folio])
+  @@index([clinicId, status])
+  @@map("purchase_requisitions")
+}
+
+model PurchaseRequisitionItem {
+  id            String @id @default(cuid())
+  requisitionId String @map("requisition_id")
+  itemType      String @map("item_type")
+  itemId        String @map("item_id")
+  quantity      Int
+  notes         String?
+
+  requisition   PurchaseRequisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_requisition_items")
+}
+
+model PurchaseOrder {
+  id           String    @id @default(cuid())
+  clinicId     String    @map("clinic_id")
+  folio        String
+  supplierId   String    @map("supplier_id")
+  emittedAt    DateTime  @default(now()) @map("emitted_at")
+  expectedAt   DateTime? @map("expected_at")
+  status       String    @default("draft")
+  subtotal     Decimal   @db.Decimal(14, 2)
+  taxAmount    Decimal   @db.Decimal(14, 2) @map("tax_amount")
+  discount     Decimal   @db.Decimal(14, 2) @default(0)
+  total        Decimal   @db.Decimal(14, 2)
+  currency     String    @default("MXN")
+  paymentTerms String?   @map("payment_terms")
+  notes        String?
+  pdfUrl       String?   @map("pdf_url")
+  createdBy    String    @map("created_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  clinic       Clinic          @relation(fields: [clinicId], references: [id])
+  supplier     Supplier        @relation(fields: [supplierId], references: [id])
+  items        PurchaseOrderItem[]
+  receptions   Reception[]
+  payables     Payable[]
+
+  @@unique([clinicId, folio])
+  @@index([clinicId, status])
+  @@index([clinicId, supplierId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id               String  @id @default(cuid())
+  orderId          String  @map("order_id")
+  itemType         String  @map("item_type")
+  itemId           String  @map("item_id")
+  description      String
+  quantity         Int
+  receivedQuantity Int     @default(0) @map("received_quantity")
+  unitPrice        Decimal @db.Decimal(12, 4) @map("unit_price")
+  taxRate          Decimal @db.Decimal(5, 2) @default(16) @map("tax_rate")
+  discount         Decimal @db.Decimal(12, 2) @default(0)
+  subtotal         Decimal @db.Decimal(14, 2)
+  total            Decimal @db.Decimal(14, 2)
+
+  order            PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  receptionItems   ReceptionItem[]
+
+  @@map("purchase_order_items")
+}
+
+model Reception {
+  id             String    @id @default(cuid())
+  clinicId       String    @map("clinic_id")
+  orderId        String    @map("order_id")
+  receivedAt     DateTime  @map("received_at")
+  receivedBy     String    @map("received_by")
+  invoiceUuid    String?   @map("invoice_uuid")
+  invoiceNumber  String?   @map("invoice_number")
+  invoicePdfUrl  String?   @map("invoice_pdf_url")
+  invoiceXmlUrl  String?   @map("invoice_xml_url")
+  notes          String?
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  order          PurchaseOrder  @relation(fields: [orderId], references: [id])
+  items          ReceptionItem[]
+
+  @@index([clinicId, orderId])
+  @@map("receptions")
+}
+
+model ReceptionItem {
+  id             String    @id @default(cuid())
+  receptionId    String    @map("reception_id")
+  orderItemId    String    @map("order_item_id")
+  itemType       String    @map("item_type")
+  itemId         String    @map("item_id")
+  quantity       Int
+  batchNumber    String?   @map("batch_number")
+  expirationDate DateTime? @map("expiration_date")
+  unitCost       Decimal   @db.Decimal(12, 4) @map("unit_cost")
+  notes          String?
+
+  reception      Reception        @relation(fields: [receptionId], references: [id], onDelete: Cascade)
+  orderItem      PurchaseOrderItem @relation(fields: [orderItemId], references: [id])
+
+  @@map("reception_items")
+}
+
+model Payable {
+  id            String    @id @default(cuid())
+  clinicId      String    @map("clinic_id")
+  supplierId    String    @map("supplier_id")
+  orderId       String?   @map("order_id")
+  invoiceNumber String?   @map("invoice_number")
+  invoiceUuid   String?   @map("invoice_uuid")
+  amount        Decimal   @db.Decimal(14, 2)
+  paid          Decimal   @db.Decimal(14, 2) @default(0)
+  balance       Decimal   @db.Decimal(14, 2)
+  emittedAt     DateTime  @map("emitted_at")
+  dueAt         DateTime  @map("due_at")
+  status        String    @default("pending")
+  notes         String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  supplier      Supplier        @relation(fields: [supplierId], references: [id])
+  order         PurchaseOrder?  @relation(fields: [orderId], references: [id])
+  payments      SupplierPayment[]
+
+  @@index([clinicId, supplierId, status])
+  @@index([clinicId, dueAt])
+  @@map("payables")
+}
+
+model SupplierPayment {
+  id           String   @id @default(cuid())
+  clinicId     String   @map("clinic_id")
+  payableId    String   @map("payable_id")
+  paidAt       DateTime @map("paid_at")
+  amount       Decimal  @db.Decimal(14, 2)
+  method       String
+  reference    String?
+  receiptUrl   String?  @map("receipt_url")
+  notes        String?
+  registeredBy String   @map("registered_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  payable      Payable @relation(fields: [payableId], references: [id])
+
+  @@map("supplier_payments")
+}
+
+// ─────────────────────────────────────────────
+// FASE 7 — FACTURACIÓN, PLANES Y COBRANZA
+// ─────────────────────────────────────────────
+
+model TreatmentPlan {
+  id                    String    @id @default(cuid())
+  clinicId              String    @map("clinic_id")
+  name                  String
+  description           String?
+  type                  String    // 'per_session', 'monthly_package', 'agreement'
+  sessionsIncluded      Int?      @map("sessions_included")
+  sessionPrice          Decimal   @db.Decimal(12, 2) @map("session_price")
+  monthlyPrice          Decimal?  @db.Decimal(12, 2) @map("monthly_price")
+  includesKit           Boolean   @default(true) @map("includes_kit")
+  includedMedicationIds Json?     @map("included_medication_ids")
+  includedStudyIds      Json?     @map("included_study_ids")
+  active                Boolean   @default(true)
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  clinic      Clinic                   @relation(fields: [clinicId], references: [id])
+  assignments PatientPlanAssignment[]
+
+  @@index([clinicId, active])
+  @@map("treatment_plans")
+}
+
+model PatientPlanAssignment {
+  id             String    @id @default(cuid())
+  clinicId       String    @map("clinic_id")
+  patientId      String    @map("patient_id")
+  planId         String    @map("plan_id")
+  startsAt       DateTime  @map("starts_at")
+  endsAt         DateTime? @map("ends_at")
+  customDiscount Decimal?  @db.Decimal(5, 2) @map("custom_discount")
+  notes          String?
+  active         Boolean   @default(true)
+
+  plan          TreatmentPlan  @relation(fields: [planId], references: [id])
+  patient       Patient        @relation(fields: [patientId], references: [id])
+  billingCycles BillingCycle[]
+
+  @@index([clinicId, patientId, active])
+  @@map("patient_plan_assignments")
+}
+
+model BillingCycle {
+  id               String    @id @default(cuid())
+  clinicId         String    @map("clinic_id")
+  patientId        String    @map("patient_id")
+  planId           String    @map("plan_id")
+  assignmentId     String    @map("assignment_id")
+  periodStart      DateTime  @map("period_start")
+  periodEnd        DateTime  @map("period_end")
+  sessionsIncluded Int       @map("sessions_included")
+  sessionsUsed     Int       @default(0) @map("sessions_used")
+  charged          Boolean   @default(false)
+  chargeAmount     Decimal?  @db.Decimal(14, 2) @map("charge_amount")
+  chargeMovementId String?   @map("charge_movement_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  assignment PatientPlanAssignment @relation(fields: [assignmentId], references: [id])
+
+  @@index([clinicId, patientId, periodStart])
+  @@index([assignmentId])
+  @@map("billing_cycles")
+}
+
+model PriceList {
+  id         String    @id @default(cuid())
+  clinicId   String    @map("clinic_id")
+  name       String
+  validFrom  DateTime  @map("valid_from")
+  validUntil DateTime? @map("valid_until")
+  active     Boolean   @default(true)
+
+  clinic Clinic          @relation(fields: [clinicId], references: [id])
+  items  PriceListItem[]
+
+  @@index([clinicId, active])
+  @@map("price_lists")
+}
+
+model PriceListItem {
+  id          String  @id @default(cuid())
+  priceListId String  @map("price_list_id")
+  itemType    String  @map("item_type")
+  itemId      String? @map("item_id")
+  description String
+  price       Decimal @db.Decimal(12, 2)
+
+  priceList PriceList @relation(fields: [priceListId], references: [id], onDelete: Cascade)
+
+  @@index([priceListId, itemType])
+  @@map("price_list_items")
+}
+
+model PatientAccount {
+  id            String    @id @default(cuid())
+  clinicId      String    @map("clinic_id")
+  patientId     String    @unique @map("patient_id")
+  balance       Decimal   @db.Decimal(14, 2) @default(0)
+  creditBalance Decimal   @db.Decimal(14, 2) @default(0) @map("credit_balance")
+  status        String    @default("current")
+  lastChargeAt  DateTime? @map("last_charge_at")
+  lastPaymentAt DateTime? @map("last_payment_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  clinic     Clinic            @relation(fields: [clinicId], references: [id])
+  patient    Patient           @relation(fields: [patientId], references: [id])
+  movements  AccountMovement[]
+  agreements PaymentAgreement[]
+
+  @@index([clinicId, status])
+  @@map("patient_accounts")
+}
+
+model AccountMovement {
+  id               String    @id @default(cuid())
+  clinicId         String    @map("clinic_id")
+  accountId        String    @map("account_id")
+  patientId        String    @map("patient_id")
+  type             String    // 'charge', 'payment', 'adjustment', 'credit'
+  category         String    // 'session', 'medication', 'study', 'supply', 'service', 'late_fee', 'discount'
+  referenceType    String?   @map("reference_type")
+  referenceId      String?   @map("reference_id")
+  description      String
+  amount           Decimal   @db.Decimal(14, 2)
+  appliedAmount    Decimal   @db.Decimal(14, 2) @default(0) @map("applied_amount")
+  balance          Decimal   @db.Decimal(14, 2)
+  date             DateTime
+  paymentMethod    String?   @map("payment_method")
+  paymentReference String?   @map("payment_reference")
+  receiptUrl       String?   @map("receipt_url")
+  cfdiId           String?   @map("cfdi_id")
+  notes            String?
+  registeredBy     String    @map("registered_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  account              PatientAccount        @relation(fields: [accountId], references: [id])
+  cfdi                 CfdiDocument?         @relation(fields: [cfdiId], references: [id])
+  applications         PaymentApplication[]  @relation("Payment")
+  receivedApplications PaymentApplication[]  @relation("Charge")
+
+  @@index([clinicId, accountId, date])
+  @@index([clinicId, patientId, type, date])
+  @@map("account_movements")
+}
+
+model PaymentApplication {
+  id        String   @id @default(cuid())
+  paymentId String   @map("payment_id")
+  chargeId  String   @map("charge_id")
+  amount    Decimal  @db.Decimal(14, 2)
+  appliedAt DateTime @default(now()) @map("applied_at")
+
+  payment AccountMovement @relation("Payment", fields: [paymentId], references: [id])
+  charge  AccountMovement @relation("Charge", fields: [chargeId], references: [id])
+
+  @@unique([paymentId, chargeId])
+  @@map("payment_applications")
+}
+
+model PaymentAgreement {
+  id          String    @id @default(cuid())
+  clinicId    String    @map("clinic_id")
+  accountId   String    @map("account_id")
+  patientId   String    @map("patient_id")
+  totalAmount Decimal   @db.Decimal(14, 2) @map("total_amount")
+  installments Int
+  startDate   DateTime  @map("start_date")
+  status      String    @default("active")
+  notes       String?
+  createdBy   String    @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  account  PatientAccount    @relation(fields: [accountId], references: [id])
+  schedule PaymentSchedule[]
+
+  @@index([clinicId, patientId, status])
+  @@map("payment_agreements")
+}
+
+model PaymentSchedule {
+  id                String    @id @default(cuid())
+  agreementId       String    @map("agreement_id")
+  installmentNumber Int       @map("installment_number")
+  dueDate           DateTime  @map("due_date")
+  amount            Decimal   @db.Decimal(14, 2)
+  paidAmount        Decimal   @db.Decimal(14, 2) @default(0) @map("paid_amount")
+  status            String    @default("pending")
+  paidAt            DateTime? @map("paid_at")
+
+  agreement PaymentAgreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
+
+  @@index([agreementId, dueDate])
+  @@map("payment_schedules")
+}
+
+model CfdiDocument {
+  id                 String    @id @default(cuid())
+  clinicId           String    @map("clinic_id")
+  patientId          String?   @map("patient_id")
+  type               String    // 'I', 'P', 'E'
+  uuid               String?   @unique
+  folio              String?
+  series             String?
+  emittedAt          DateTime  @map("emitted_at")
+  total              Decimal   @db.Decimal(14, 2)
+  paymentMethod      String?   @map("payment_method")
+  paymentForm        String?   @map("payment_form")
+  cfdiUse            String?   @map("cfdi_use")
+  status             String    @default("issued")
+  cancellationReason String?   @map("cancellation_reason")
+  cancelledAt        DateTime? @map("cancelled_at")
+  xmlUrl             String?   @map("xml_url")
+  pdfUrl             String?   @map("pdf_url")
+  pacResponse        Json?     @map("pac_response")
+  relatedUuids       Json?     @map("related_uuids")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  clinic    Clinic            @relation(fields: [clinicId], references: [id])
+  patient   Patient?          @relation(fields: [patientId], references: [id])
+  movements AccountMovement[]
+
+  @@index([clinicId, patientId, emittedAt])
+  @@map("cfdi_documents")
+}
+
+model CollectionActivity {
+  id             String    @id @default(cuid())
+  clinicId       String    @map("clinic_id")
+  patientId      String    @map("patient_id")
+  type           String    // 'whatsapp', 'email', 'sms', 'call', 'visit'
+  outcome        String    // 'contacted', 'no_answer', 'promised_payment', 'refused', 'disputed'
+  notes          String
+  promisedAmount Decimal?  @db.Decimal(14, 2) @map("promised_amount")
+  promisedDate   DateTime? @map("promised_date")
+  performedBy    String    @map("performed_by")
+  performedAt    DateTime  @default(now()) @map("performed_at")
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([clinicId, patientId, performedAt])
+  @@map("collection_activities")
+}
+
+// ─────────────────────────────────────────────
 // AUDIT LOG
 // ─────────────────────────────────────────────
 
@@ -681,4 +1408,332 @@ model AuditLog {
   @@index([clinicId, entity, entityId])
   @@index([clinicId, createdAt])
   @@map("audit_logs")
+}
+
+// ─────────────────────────────────────────────
+// CONSENTIMIENTOS INFORMADOS (NOM-004 §1.4)
+// ─────────────────────────────────────────────
+
+model InformedConsent {
+  id              String    @id @default(cuid())
+  clinicId        String    @map("clinic_id")
+  patientId       String    @map("patient_id")
+
+  // hemodialysis | vascular_access | transfusion
+  type            String
+  // pending | signed | revoked
+  status          String    @default("pending")
+
+  // Firmante
+  // patient | legal_representative
+  signerType      String    @default("patient") @map("signer_type")
+  signerName      String?   @map("signer_name")
+  signerRelation  String?   @map("signer_relation")
+
+  // Médico que otorga la información (NOM-004 obligatorio)
+  doctorId        String    @map("doctor_id")
+
+  // Testigos (NOM-004 obligatorio)
+  witness1Name     String?   @map("witness_1_name")
+  witness1SignHash String?   @map("witness_1_sign_hash")
+  witness2Name     String?   @map("witness_2_name")
+  witness2SignHash String?   @map("witness_2_sign_hash")
+
+  // Firma digital del paciente / representante
+  signatureUrl     String?   @map("signature_url")
+  signatureSvgData String?   @map("signature_svg_data") @db.Text
+  signatureHash    String?   @map("signature_hash")
+  signedAt         DateTime? @map("signed_at")
+  signedIp         String?   @map("signed_ip")
+
+  // Revocación explícita (NOM-004 campo obligatorio)
+  revokedAt        DateTime? @map("revoked_at")
+  revokedBy        String?   @map("revoked_by")
+  revokedReason    String?   @map("revoked_reason")
+
+  pdfUrl           String?   @map("pdf_url")
+  notes            String?
+  createdBy        String    @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  clinic  Clinic  @relation(fields: [clinicId], references: [id])
+  patient Patient @relation(fields: [patientId], references: [id])
+  doctor  User    @relation("DoctorConsents", fields: [doctorId], references: [id])
+  creator User    @relation("CreatorConsents", fields: [createdBy], references: [id])
+
+  @@index([clinicId, patientId])
+  @@index([clinicId, type, status])
+  @@map("informed_consents")
+}
+
+// ─────────────────────────────────────────────
+// FASE 8 — REPORTES, PORTAL Y CONFIGURACIÓN
+// ─────────────────────────────────────────────
+
+model PatientPortalAccount {
+  id                    String    @id @default(cuid())
+  patientId             String    @unique @map("patient_id")
+  email                 String    @unique
+  passwordHash          String?   @map("password_hash")
+  phone                 String?
+  emailVerified         Boolean   @default(false) @map("email_verified")
+  phoneVerified         Boolean   @default(false) @map("phone_verified")
+  notificationsEmail    Boolean   @default(true) @map("notifications_email")
+  notificationsWhatsapp Boolean   @default(true) @map("notifications_whatsapp")
+  notificationsSms      Boolean   @default(false) @map("notifications_sms")
+  active                Boolean   @default(true)
+  lastLoginAt           DateTime? @map("last_login_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@map("patient_portal_accounts")
+}
+
+model PatientRequest {
+  id          String    @id @default(cuid())
+  clinicId    String    @map("clinic_id")
+  patientId   String    @map("patient_id")
+  // 'schedule_change' | 'data_update' | 'complaint' | 'other'
+  type        String
+  description String
+  status      String    @default("pending")
+  attachments Json?
+  response    String?
+  respondedBy String?   @map("responded_by")
+  respondedAt DateTime? @map("responded_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([clinicId, status])
+  @@map("patient_requests")
+}
+
+model NotificationTemplate {
+  id       String  @id @default(cuid())
+  clinicId String  @map("clinic_id")
+  code     String
+  name     String
+  // 'email' | 'whatsapp' | 'sms'
+  channel  String
+  subject  String?
+  body     String
+  active   Boolean @default(true)
+
+  clinic Clinic            @relation(fields: [clinicId], references: [id])
+  logs   NotificationLog[]
+
+  @@unique([clinicId, code, channel])
+  @@map("notification_templates")
+}
+
+model NotificationLog {
+  id               String    @id @default(cuid())
+  clinicId         String    @map("clinic_id")
+  templateId       String?   @map("template_id")
+  // 'patient' | 'user' | 'supplier'
+  recipientType    String    @map("recipient_type")
+  recipientId      String    @map("recipient_id")
+  channel          String
+  to               String
+  subject          String?
+  body             String
+  // 'pending' | 'sent' | 'delivered' | 'failed' | 'read'
+  status           String    @default("pending")
+  providerResponse Json?     @map("provider_response")
+  sentAt           DateTime? @map("sent_at")
+  deliveredAt      DateTime? @map("delivered_at")
+  readAt           DateTime? @map("read_at")
+  errorMessage     String?   @map("error_message")
+  retryCount       Int       @default(0) @map("retry_count")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  template NotificationTemplate? @relation(fields: [templateId], references: [id])
+
+  @@index([clinicId, recipientType, recipientId])
+  @@index([clinicId, status, createdAt])
+  @@map("notification_logs")
+}
+
+model SystemAlert {
+  id              String    @id @default(cuid())
+  clinicId        String    @map("clinic_id")
+  // 'clinical' | 'operational' | 'financial' | 'maintenance'
+  category        String
+  // 'info' | 'warning' | 'critical'
+  severity        String
+  title           String
+  description     String
+  entityType      String?   @map("entity_type")
+  entityId        String?   @map("entity_id")
+  // 'active' | 'acknowledged' | 'resolved'
+  status          String    @default("active")
+  assignedTo      String?   @map("assigned_to")
+  acknowledgedBy  String?   @map("acknowledged_by")
+  acknowledgedAt  DateTime? @map("acknowledged_at")
+  resolvedBy      String?   @map("resolved_by")
+  resolvedAt      DateTime? @map("resolved_at")
+  resolutionNotes String?   @map("resolution_notes")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  clinic Clinic @relation(fields: [clinicId], references: [id])
+
+  @@index([clinicId, status, severity])
+  @@map("system_alerts")
+}
+
+model SystemSetting {
+  id          String   @id @default(cuid())
+  clinicId    String   @map("clinic_id")
+  key         String
+  value       Json
+  description String?
+  // 'general' | 'billing' | 'clinical' | 'notifications' | 'integrations'
+  category    String
+  updatedBy   String?  @map("updated_by")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  clinic Clinic @relation(fields: [clinicId], references: [id])
+
+  @@unique([clinicId, key])
+  @@map("system_settings")
+}
+
+// ─────────────────────────────────────────────
+// PLANTILLAS DE DOCUMENTOS
+// ─────────────────────────────────────────────
+
+model DocumentTemplate {
+  id          String   @id @default(cuid())
+  clinicId    String   @map("clinic_id")
+  // hemodialysis | vascular_access | transfusion
+  type        String
+  name        String
+  // Contenido HTML/texto con {{paciente}}, {{medico}}, {{cedula}}, {{fecha}}, {{clinica}}
+  content     String   @db.Text
+  active      Boolean  @default(true)
+  createdBy   String   @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  clinic Clinic @relation(fields: [clinicId], references: [id])
+
+  @@index([clinicId, type])
+  @@map("document_templates")
+}
+
+model SavedReport {
+  id         String   @id @default(cuid())
+  clinicId   String   @map("clinic_id")
+  name       String
+  type       String
+  parameters Json
+  schedule   String?
+  recipients Json?
+  createdBy  String   @map("created_by")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  clinic Clinic @relation(fields: [clinicId], references: [id])
+
+  @@index([clinicId, type])
+  @@map("saved_reports")
+}
+
+// ─────────────────────────────────────────────
+// MÓDULO RR.HH. / NÓMINAS
+// ─────────────────────────────────────────────
+
+model Employee {
+  id                String    @id @default(cuid())
+  clinicId          String    @map("clinic_id")
+  fullName          String    @map("full_name")
+  phone             String?
+  email             String?
+  jobTitle          String    @map("job_title")
+  // medical | nursing | admin | other
+  employeeType      String    @map("employee_type")
+  rfc               String?
+  curp              String?
+  imssNumber        String?   @map("imss_number")
+  cedulaProfesional String?   @map("cedula_profesional")
+  // per_session | fixed_monthly
+  salaryType        String    @map("salary_type")
+  salaryAmount      Decimal   @db.Decimal(14, 2) @map("salary_amount")
+  bankName          String?   @map("bank_name")
+  bankClabe         String?   @map("bank_clabe")
+  bankAccount       String?   @map("bank_account")
+  startDate         DateTime  @map("start_date")
+  endDate           DateTime? @map("end_date")
+  active            Boolean   @default(true)
+  hasSystemAccess   Boolean   @default(false) @map("has_system_access")
+  userId            String?   @unique @map("user_id")
+  notes             String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  clinic         Clinic         @relation(fields: [clinicId], references: [id])
+  user           User?          @relation(fields: [userId], references: [id])
+  payrollEntries PayrollEntry[]
+
+  @@index([clinicId, active])
+  @@index([clinicId, employeeType])
+  @@map("employees")
+}
+
+model PayrollPeriod {
+  id          String    @id @default(cuid())
+  clinicId    String    @map("clinic_id")
+  // biweekly | monthly
+  periodType  String    @map("period_type")
+  periodStart DateTime  @map("period_start")
+  periodEnd   DateTime  @map("period_end")
+  // draft | calculated | approved | paid
+  status      String    @default("calculated")
+  approvedBy  String?   @map("approved_by")
+  approvedAt  DateTime? @map("approved_at")
+  paidAt      DateTime? @map("paid_at")
+  notes       String?
+  createdBy   String    @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  clinic  Clinic         @relation(fields: [clinicId], references: [id])
+  entries PayrollEntry[]
+
+  @@index([clinicId, status])
+  @@index([clinicId, periodStart])
+  @@map("payroll_periods")
+}
+
+model PayrollEntry {
+  id              String    @id @default(cuid())
+  clinicId        String    @map("clinic_id")
+  periodId        String    @map("period_id")
+  employeeId      String    @map("employee_id")
+  salaryType      String    @map("salary_type")
+  sessionsCount   Int?      @map("sessions_count")
+  sessionRate     Decimal?  @db.Decimal(14, 2) @map("session_rate")
+  baseSalary      Decimal   @db.Decimal(14, 2) @map("base_salary")
+  bonuses         Decimal   @db.Decimal(14, 2) @default(0)
+  imssDeduction   Decimal   @db.Decimal(14, 2) @default(0) @map("imss_deduction")
+  isrDeduction    Decimal   @db.Decimal(14, 2) @default(0) @map("isr_deduction")
+  otherDeductions Decimal   @db.Decimal(14, 2) @default(0) @map("other_deductions")
+  netAmount       Decimal   @db.Decimal(14, 2) @map("net_amount")
+  // draft | approved | paid
+  status          String    @default("draft")
+  paidAt          DateTime? @map("paid_at")
+  paymentRef      String?   @map("payment_ref")
+  notes           String?
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  period   PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  employee Employee      @relation(fields: [employeeId], references: [id])
+
+  @@unique([periodId, employeeId])
+  @@index([clinicId, periodId])
+  @@index([clinicId, employeeId])
+  @@map("payroll_entries")
 }

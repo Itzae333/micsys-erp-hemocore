@@ -107,7 +107,7 @@ export function CheckInModal({ patient, sessionId, onConfirm, onClose }: CheckIn
             <Button type="button" variant="secondary" onClick={onClose} disabled={submitting}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" loading={submitting}>
               {submitting ? 'Registrando…' : 'Confirmar check-in'}
             </Button>
           </div>

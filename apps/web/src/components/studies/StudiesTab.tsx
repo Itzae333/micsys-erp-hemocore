@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { CheckCircle2, Clock, AlertTriangle, Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { cn, formatDate } from '@/lib/utils';
+import { apiRequest } from '@/lib/api';
 
 // ─── Datos demo ───────────────────────────────────────────────────────────────
 const COMPLIANCE = [
@@ -40,13 +42,130 @@ const STATUS_CONFIG: Record<string, { label: string; variant: 'completed' | 'pen
   cancelled:    { label: 'Cancelado', variant: 'default' },
 };
 
-export function StudiesTab() {
+const STUDY_CATALOG = [
+  { code: 'PANEL_VIRAL',  name: 'Panel viral (HBV, HCV, VIH)' },
+  { code: 'QS6',          name: 'Química sanguínea (6 elem.)' },
+  { code: 'BH_COMPLETA',  name: 'Biometría hemática completa' },
+  { code: 'PTH',          name: 'Parathormona (PTH)' },
+  { code: 'FERRITINA',    name: 'Ferritina sérica' },
+  { code: 'ELECTROLITOS', name: 'Electrolitos séricos' },
+  { code: 'ALBUMINA',     name: 'Albúmina sérica' },
+  { code: 'FOSFORO',      name: 'Fósforo sérico' },
+  { code: 'CALCIO',       name: 'Calcio sérico' },
+  { code: 'GLUCOSA',      name: 'Glucosa en ayuno' },
+  { code: 'OTRO',         name: 'Otro (especificar)' },
+];
+
+// ─── Modal nueva orden ────────────────────────────────────────────────────────
+
+function NewStudyOrderModal({ patientId, onClose, onSaved }: {
+  patientId: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [studyCode, setStudyCode]       = useState(STUDY_CATALOG[0].code);
+  const [customName, setCustomName]     = useState('');
+  const [scheduledDate, setScheduledDate] = useState(today);
+  const [notes, setNotes]               = useState('');
+  const [saving, setSaving]             = useState(false);
+  const [error, setError]               = useState<string | null>(null);
+
+  async function handleSave() {
+    const name = studyCode === 'OTRO'
+      ? customName.trim()
+      : STUDY_CATALOG.find((s) => s.code === studyCode)?.name ?? studyCode;
+    if (!name) { setError('Especifica el nombre del estudio.'); return; }
+    setSaving(true); setError(null);
+    try {
+      await apiRequest('POST', '/study-orders', {
+        patientId,
+        studyCode,
+        studyName: name,
+        scheduledDate,
+        notes: notes.trim() || undefined,
+      });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al solicitar estudio.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const cls = 'w-full border border-ink-200 rounded-lg px-3 py-2 text-[13px] focus:outline-none focus:border-brand-400 bg-white';
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl w-full max-w-md shadow-xl border border-ink-200">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-ink-200">
+          <div>
+            <h2 className="text-[15px] font-semibold text-ink-900">Solicitar estudio</h2>
+            <p className="text-[12px] text-ink-500 mt-0.5">Se creará una orden de laboratorio</p>
+          </div>
+          <button onClick={onClose} className="text-ink-400 hover:text-ink-700 text-xl leading-none">×</button>
+        </div>
+        <div className="p-6 space-y-4">
+          {error && <p className="text-[12px] text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+          <div className="space-y-1">
+            <label className="text-[12px] font-medium text-ink-700">Tipo de estudio *</label>
+            <select value={studyCode} onChange={(e) => setStudyCode(e.target.value)} className={cls}>
+              {STUDY_CATALOG.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
+            </select>
+          </div>
+          {studyCode === 'OTRO' && (
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium text-ink-700">Nombre del estudio *</label>
+              <input value={customName} onChange={(e) => setCustomName(e.target.value)}
+                placeholder="Ej. Hormona de crecimiento" className={cls} autoFocus />
+            </div>
+          )}
+          <div className="space-y-1">
+            <label className="text-[12px] font-medium text-ink-700">Fecha programada *</label>
+            <input type="date" value={scheduledDate} onChange={(e) => setScheduledDate(e.target.value)} className={cls} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-[12px] font-medium text-ink-700">Indicaciones / Notas</label>
+            <textarea value={notes} onChange={(e) => setNotes(e.target.value)}
+              rows={2} placeholder="Instrucciones especiales para el paciente…"
+              className={`${cls} resize-none`} />
+          </div>
+        </div>
+        <div className="flex gap-3 px-6 py-4 border-t border-ink-200">
+          <button onClick={onClose} disabled={saving}
+            className="flex-1 py-2.5 bg-ink-100 hover:bg-ink-200 disabled:opacity-50 text-ink-700 rounded-xl text-[13px] font-medium">
+            Cancelar
+          </button>
+          <button onClick={handleSave} disabled={saving}
+            className="flex-1 py-2.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white rounded-xl text-[13px] font-medium flex items-center justify-center gap-2">
+            {saving && <Spinner size={13} />}
+            {saving ? 'Solicitando…' : 'Solicitar estudio'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Tab principal ────────────────────────────────────────────────────────────
+
+export function StudiesTab({ patientId }: { patientId: string }) {
   const [activeView, setActiveView] = useState<'compliance' | 'orders' | 'trends'>('compliance');
+  const [showNewOrder, setShowNewOrder] = useState(false);
 
   const overdueCount = COMPLIANCE.filter((c) => c.overdue).length;
 
   return (
     <div className="flex flex-col gap-5">
+      {showNewOrder && (
+        <NewStudyOrderModal
+          patientId={patientId}
+          onClose={() => setShowNewOrder(false)}
+          onSaved={() => setShowNewOrder(false)}
+        />
+      )}
+
       {/* Sub-tabs */}
       <div className="flex items-center justify-between">
         <div className="flex gap-1 bg-ink-100 p-1 rounded-lg">
@@ -68,7 +187,7 @@ export function StudiesTab() {
             </button>
           ))}
         </div>
-        <Button size="sm">
+        <Button size="sm" onClick={() => setShowNewOrder(true)}>
           <Plus size={13} />
           Solicitar estudio
         </Button>
@@ -104,7 +223,7 @@ export function StudiesTab() {
                 <div className="text-right shrink-0">
                   <p className="text-xs text-ink-500">Frecuencia</p>
                   <p className="text-xs font-semibold text-ink-900">
-                    c/  {c.frequencyDays >= 365 ? `${c.frequencyDays / 365} año` : `${c.frequencyDays} días`}
+                    c/ {c.frequencyDays >= 365 ? `${c.frequencyDays / 365} año` : `${c.frequencyDays} días`}
                   </p>
                 </div>
                 <Badge variant={c.overdue ? 'alert' : 'completed'}>
@@ -216,7 +335,6 @@ function TrendCard({ title, data, refMin, refMax, color }: {
     <div className="bg-white border border-ink-200 rounded-xl p-4">
       <p className="text-sm font-bold text-ink-900 mb-3">{title}</p>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: 120 }}>
-        {/* Líneas de referencia */}
         {refMin && (
           <line x1={PAD.l} y1={toY(refMin)} x2={W - PAD.r} y2={toY(refMin)}
             stroke="#D1FAE5" strokeWidth="1" strokeDasharray="3 3" />
@@ -225,19 +343,15 @@ function TrendCard({ title, data, refMin, refMax, color }: {
           <line x1={PAD.l} y1={toY(refMax)} x2={W - PAD.r} y2={toY(refMax)}
             stroke="#FCA5AD" strokeWidth="1" strokeDasharray="3 3" />
         )}
-        {/* Curva */}
         <path d={path} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" />
-        {/* Puntos */}
         {data.map((d, i) => (
           <circle key={i} cx={toX(i)} cy={toY(d.value)} r="3.5" fill={color} />
         ))}
-        {/* Labels eje X */}
         {data.map((d, i) => (
           <text key={i} x={toX(i)} y={H - 4} textAnchor="middle" fontSize="9" fill="#9CA3AF" fontFamily="Inter">
             {d.label}
           </text>
         ))}
-        {/* Últmo valor */}
         {data[data.length - 1] && (
           <text x={toX(data.length - 1) + 6} y={toY(data[data.length - 1].value) - 5}
             fontSize="9" fill={color} fontFamily="Inter" fontWeight="700">

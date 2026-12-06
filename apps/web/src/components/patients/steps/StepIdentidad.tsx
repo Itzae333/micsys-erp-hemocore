@@ -12,12 +12,18 @@ const Schema = z.object({
   lastName: z.string().min(2, 'Apellido requerido'),
   birthDate: z.string().min(1, 'Fecha de nacimiento requerida'),
   gender: z.enum(['M', 'F', 'O'], { required_error: 'Género requerido' }),
-  curp: z
-    .string()
-    .regex(/^[A-Z]{4}[0-9]{6}[HM][A-Z]{5}[A-Z0-9]{2}$/, 'CURP no válida')
-    .optional()
-    .or(z.literal(''))
-    .transform((v) => v || undefined),
+  curp: z.preprocess(
+    // Normalizar antes de validar: uppercase + trim
+    // El CSS "uppercase" solo afecta la vista, no el valor real del input
+    (v) => (typeof v === 'string' ? v.toUpperCase().trim() : v),
+    z.string()
+      .regex(
+        /^[A-Z]{4}\d{6}[HM][A-Z]{2}[A-Z]{3}[A-Z0-9]\d$/,
+        'CURP no válida — debe tener 18 caracteres (ej. HEGJ670312HDFRRN05)',
+      )
+      .or(z.literal(''))
+      .transform((v) => v || undefined),
+  ),
   phone: z.string().min(10, 'Teléfono requerido (10 dígitos mínimo)'),
   phoneSecondary: z.string().optional(),
   email: z.string().email('Correo no válido').optional().or(z.literal('')).transform((v) => v || undefined),
@@ -108,8 +114,13 @@ export function StepIdentidad() {
           <Field label="CURP" error={errors.curp?.message}>
             <Input
               placeholder="HEGJ670312HDFRRN05"
-              className="uppercase font-mono"
+              className="font-mono tracking-wider"
+              maxLength={18}
               {...register('curp')}
+              onInput={(e) => {
+                (e.target as HTMLInputElement).value =
+                  (e.target as HTMLInputElement).value.toUpperCase();
+              }}
               error={errors.curp?.message}
             />
           </Field>

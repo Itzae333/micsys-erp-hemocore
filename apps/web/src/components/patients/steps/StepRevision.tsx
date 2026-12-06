@@ -1,11 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Spinner } from '@/components/ui/spinner';
 import { usePatientFormStore } from '@/store/patient-form.store';
 import { calcAge, formatDate } from '@/lib/utils';
+import { apiRequest } from '@/lib/api';
+
+interface PlanOption { id: string; name: string; type: string; sessionPrice: number; }
 
 const ACCESS_LABEL: Record<string, string> = {
   FAV: 'FAV (fístula arteriovenosa)',
@@ -23,31 +27,43 @@ const SEROLOGY_LABEL: Record<string, string> = {
   unknown: 'Desconocido',
 };
 
+const PLAN_TYPE: Record<string, string> = { per_session: 'Por sesión', monthly: 'Mensual', package: 'Paquete' };
+
 export function StepRevision() {
   const { data, prevStep, reset } = usePatientFormStore();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
 
+  const [plans, setPlans]           = useState<PlanOption[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [planStartDate, setPlanStartDate]   = useState(new Date().toISOString().slice(0, 10));
+
+  useEffect(() => {
+    apiRequest<PlanOption[]>('GET', '/treatment-plans?active=true')
+      .then((p) => setPlans(Array.isArray(p) ? p : []))
+      .catch(() => {});
+  }, []);
+
   async function handleSubmit() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/patients', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const msg = Array.isArray(body.message) ? body.message.join('. ') : (body.message ?? 'Error al registrar el paciente.');
-        setError(msg);
-        return;
+      const patient = await apiRequest<{ id: string; data?: { id: string } }>('POST', '/patients', data);
+      const patientId = (patient as any).data?.id ?? (patient as any).id;
+
+      if (selectedPlanId) {
+        await apiRequest('POST', `/patients/${patientId}/plan-assignment`, {
+          planId: selectedPlanId,
+          startsAt: planStartDate || new Date().toISOString().slice(0, 10),
+        });
       }
-      const patient = await res.json();
+
       reset();
-      router.push(`/pacientes/${patient.data?.id ?? patient.id}`);
+      router.push(`/pacientes/${patientId}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error al registrar el paciente.';
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -130,6 +146,50 @@ export function StepRevision() {
         </Section>
       )}
 
+      {/* Plan de tratamiento */}
+      <div className="bg-white border border-ink-200 rounded-xl p-5">
+        <p className="text-sm font-bold text-ink-900 mb-3">Plan de tratamiento</p>
+        {plans.length === 0 ? (
+          <p className="text-body-sm text-ink-400">
+            Sin planes disponibles. Puedes asignarlo después desde el perfil del paciente o crear uno en{' '}
+            <strong>Facturación → Planes de tratamiento</strong>.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-medium text-ink-700">Plan asignado</label>
+              <select
+                value={selectedPlanId}
+                onChange={(e) => setSelectedPlanId(e.target.value)}
+                className="w-full border border-ink-200 rounded-lg px-3 py-2 text-[13px] text-ink-900 focus:outline-none focus:border-brand-400"
+              >
+                <option value="">Sin plan (asignar después)</option>
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — {PLAN_TYPE[p.type] ?? p.type}
+                  </option>
+                ))}
+              </select>
+              {selectedPlanId && (
+                <p className="text-[11px] text-ink-400">
+                  ${Number(plans.find(p => p.id === selectedPlanId)?.sessionPrice ?? 0).toLocaleString('es-MX')} / sesión
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-medium text-ink-700">Fecha de inicio</label>
+              <input
+                type="date"
+                value={planStartDate}
+                onChange={(e) => setPlanStartDate(e.target.value)}
+                disabled={!selectedPlanId}
+                className="w-full border border-ink-200 rounded-lg px-3 py-2 text-[13px] focus:outline-none focus:border-brand-400 disabled:opacity-40"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="rounded-xl bg-ink-50 border border-ink-200 p-4 text-body-sm text-ink-700">
         Al confirmar el alta, se creará el expediente clínico del paciente y se registrará en el
         audit log. Esta acción es trazable y no se puede deshacer.
@@ -140,6 +200,7 @@ export function StepRevision() {
           ← Anterior
         </Button>
         <Button onClick={handleSubmit} disabled={loading}>
+          {loading && <Spinner size={13} />}
           {loading ? 'Registrando…' : 'Confirmar alta'}
         </Button>
       </div>

@@ -1,0 +1,12 @@
+{
+  "ci": {
+    "assert": {
+      "assertions": {
+        "installable-manifest": ["warn", { "minScore": 1 }],
+        "service-worker": ["warn", { "minScore": 1 }],
+        "works-offline": ["warn", { "minScore": 1 }],
+        "performance": ["warn", { "minScore": 0.7 }]
+      }
+    }
+  }
+}

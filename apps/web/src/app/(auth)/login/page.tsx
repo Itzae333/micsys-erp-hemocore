@@ -1,19 +1,34 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Logo } from '@/components/brand/Logo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LoginSchema, type LoginDto } from '@hemocore/shared';
+import type { AuthTokens, JwtPayload } from '@hemocore/shared';
+import { apiRequest } from '@/lib/api';
+import { useAuthStore } from '@/store/auth.store';
 
-export default function LoginPage() {
+function decodeJwt(token: string): JwtPayload {
+  const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(atob(base64)) as JwtPayload;
+}
+
+function LoginForm() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const setAuth = useAuthStore((s) => s.setAuth);
+
   const [step, setStep] = useState<'credentials' | '2fa'>('credentials');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedEmail, setSavedEmail] = useState('');
+  const [savedPassword, setSavedPassword] = useState('');
 
-  const { register, handleSubmit, formState: { errors } } = useForm<LoginDto>({
+  const { register, handleSubmit, getValues, formState: { errors } } = useForm<LoginDto>({
     resolver: zodResolver(LoginSchema),
   });
 
@@ -21,26 +36,33 @@ export default function LoginPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-        credentials: 'include',
+      const payload =
+        step === '2fa'
+          ? { email: savedEmail, password: savedPassword, twoFactorCode: data.twoFactorCode }
+          : data;
+
+      const { accessToken } = await apiRequest<AuthTokens>('POST', '/auth/login', payload);
+      const jwt = decodeJwt(accessToken);
+
+      setAuth(accessToken, {
+        sub: jwt.sub,
+        email: jwt.email,
+        fullName: jwt.fullName,
+        roles: jwt.roles,
+        clinicId: jwt.clinicId,
       });
-      if (res.status === 401) {
-        const body = await res.json();
-        if (body.message?.includes('dos factores')) {
-          setStep('2fa');
-          return;
-        }
-        setError(body.message ?? 'Credenciales no válidas.');
-        return;
+
+      const next = searchParams.get('next') ?? '/dashboard';
+      router.push(next);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error al iniciar sesión.';
+      if (msg.toLowerCase().includes('dos factores') || msg.toLowerCase().includes('2fa')) {
+        setSavedEmail(getValues('email'));
+        setSavedPassword(getValues('password'));
+        setStep('2fa');
+      } else {
+        setError(msg);
       }
-      if (!res.ok) {
-        setError('No se pudo iniciar sesión. Intenta nuevamente.');
-        return;
-      }
-      window.location.href = '/sala';
     } finally {
       setLoading(false);
     }
@@ -112,6 +134,7 @@ export default function LoginPage() {
                   maxLength={6}
                   placeholder="000000"
                   className="font-mono text-center text-lg tracking-widest"
+                  autoFocus
                   {...register('twoFactorCode')}
                 />
                 <p className="text-body-sm text-ink-500">
@@ -121,17 +144,41 @@ export default function LoginPage() {
             )}
 
             <Button type="submit" className="w-full mt-2" disabled={loading}>
-              {loading ? 'Verificando…' : step === 'credentials' ? 'Iniciar sesión' : 'Verificar código'}
+              {loading
+                ? 'Verificando…'
+                : step === 'credentials'
+                  ? 'Iniciar sesión'
+                  : 'Verificar código'}
             </Button>
+
+            {step === '2fa' && (
+              <button
+                type="button"
+                onClick={() => { setStep('credentials'); setError(null); }}
+                className="w-full text-body-sm text-ink-500 hover:text-ink-700 text-center"
+              >
+                Volver al inicio de sesión
+              </button>
+            )}
           </form>
 
-          <div className="mt-4 text-center">
-            <a href="/recuperar-password" className="text-body-sm text-accent-600 hover:text-accent-700">
-              ¿Olvidaste tu contraseña?
-            </a>
-          </div>
+          {step === 'credentials' && (
+            <div className="mt-4 text-center">
+              <a href="/recuperar-password" className="text-body-sm text-accent-600 hover:text-accent-700">
+                ¿Olvidaste tu contraseña?
+              </a>
+            </div>
+          )}
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense>
+      <LoginForm />
+    </Suspense>
   );
 }

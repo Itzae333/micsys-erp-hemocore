@@ -17,7 +17,12 @@
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"
   },
+  "main": "./src/generated/client/index.js",
+  "types": "./src/generated/client/index.d.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "require": "./src/generated/client/index.js",
+      "types": "./src/generated/client/index.d.ts"
+    }
   }
 }
